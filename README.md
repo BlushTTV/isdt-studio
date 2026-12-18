@@ -230,13 +230,44 @@ In einem Lauf vom 16.12.2026 lag dieser Vorlauf bei 89 Minuten und 259 mAh.
 
 **Fester Faktor.** Über denselben Lauf — 4,5 Stunden, 23 453 Messpunkte —
 zählte das Gerät 783 mAh, während die Integration *seiner eigenen gemeldeten
-Ströme* 860,2 mAh ergab:
+Ströme* 860,2 mAh ergab. Das wiederholt sich über jede Laufdauer hinweg:
 
 | Lauf | eigen | Gerät | Verhältnis |
 |---|---|---|---|
-| 16.12. Schacht 3, Alkaline, 4:31 h | 860,2 mAh | 783 mAh | 0,910 |
-| 17.12. Schacht 2, Akku, 0:38 h | 113,6 mAh | 103 mAh | 0,907 |
-| 17.12. Schacht 4, Akku, 0:17 h | 47,4 mAh | 43 mAh | 0,907 |
+| 18.12. Schacht 1, Alkaline, **7:07 h** | 1832,6 mAh | 1670 | 0,9113 |
+| 18.12. Schacht 4, Alkaline, 2:28 h | 691,1 mAh | 629 | 0,9101 |
+| 16.12. Schacht 3, Alkaline, 4:31 h | 860,2 mAh | 783 | 0,9102 |
+| 18.12. Schacht 2, Alkaline, 0:33 h | 50,1 mAh | 45 | 0,8982 |
+| 18.12. Schacht 3, Alkaline, 0:04 h | 6,7 mAh | 6 | 0,8955 |
+
+### Der Faktor ist auf vier Stellen bestimmt
+
+Dass die kurzen Läufe niedriger liegen, hat einen einfachen Grund: **das Gerät
+schneidet ab, es rundet nicht.** Damit grenzt jeder Lauf den Faktor auf ein
+Intervall ein — die Anzeige `n` bedeutet, dass `eigen · F` zwischen `n` und
+`n+1` liegt. Je größer die Zahlen, desto enger das Intervall:
+
+| Lauf | Anzeige | Faktor liegt zwischen |
+|---|---|---|
+| Schacht 1, 7:07 h | 1832,6 → 1670 | 0,91127 und 0,91182 |
+| Schacht 4, 2:28 h | 691,1 → 629 | 0,91014 und 0,91159 |
+| Schacht 2, 0:33 h | 50,1 → 45 | 0,89820 und 0,91816 |
+| Schacht 3, 0:04 h | 6,7 → 6 | 0,89552 und 1,04478 |
+
+Alle vier Intervalle überschneiden sich in einem schmalen Streifen:
+
+> **F = 0,9114**, auf ±0,016 Prozentpunkte genau (0,91127 bis 0,91159)
+
+Die Gegenprobe geht für jeden Lauf auf, mit **demselben** Wert:
+
+```
+floor(1832,6 × 0,9114) = 1670      floor(691,1 × 0,9114) = 629
+floor(  50,1 × 0,9114) =   45      floor(  6,7 × 0,9114) =   6
+```
+
+Die scheinbare Streuung von 0,8955 bis 0,9113 war also **ausschließlich das
+Abschneiden**. Dahinter steht eine einzige Konstante, und die vier Läufe über
+drei Größenordnungen hinweg bestimmen sie auf vier Stellen.
 
 Es ist ein **Faktor, kein Versatz**. Das ließ sich trennen, weil das Gerät
 gegen Ende den Strom zurücknimmt: fällt er von 193 auf 122 mA, bleibt das
@@ -701,13 +732,45 @@ moment *the device* began the run. The recording starts later. In a run on
 16 December 2026 this head start came to 89 minutes and 259 mAh.
 
 **A fixed factor.** Over that same run — 4.5 hours, 23,453 samples — the device
-counted 783 mAh, while integrating *its own reported currents* gave 860.2 mAh:
+counted 783 mAh, while integrating *its own reported currents* gave 860.2 mAh.
+This repeats across every length of run:
 
 | Run | own | device | ratio |
 |---|---|---|---|
-| 16 Dec, slot 3, alkaline, 4:31 h | 860.2 mAh | 783 mAh | 0.910 |
-| 17 Dec, slot 2, NiMH, 0:38 h | 113.6 mAh | 103 mAh | 0.907 |
-| 17 Dec, slot 4, NiMH, 0:17 h | 47.4 mAh | 43 mAh | 0.907 |
+| 18 Dec, slot 1, alkaline, **7:07 h** | 1832.6 mAh | 1670 | 0.9113 |
+| 18 Dec, slot 4, alkaline, 2:28 h | 691.1 mAh | 629 | 0.9101 |
+| 16 Dec, slot 3, alkaline, 4:31 h | 860.2 mAh | 783 | 0.9102 |
+| 18 Dec, slot 2, alkaline, 0:33 h | 50.1 mAh | 45 | 0.8982 |
+| 18 Dec, slot 3, alkaline, 0:04 h | 6.7 mAh | 6 | 0.8955 |
+
+### The factor is pinned to four digits
+
+There is a simple reason the short runs come out lower: **the device truncates,
+it does not round.** Each run therefore confines the factor to an interval — a
+reading of `n` means that `own · F` lies between `n` and `n+1`. The larger the
+figures, the narrower the interval:
+
+| Run | reading | factor lies between |
+|---|---|---|
+| Slot 1, 7:07 h | 1832.6 → 1670 | 0.91127 and 0.91182 |
+| Slot 4, 2:28 h | 691.1 → 629 | 0.91014 and 0.91159 |
+| Slot 2, 0:33 h | 50.1 → 45 | 0.89820 and 0.91816 |
+| Slot 3, 0:04 h | 6.7 → 6 | 0.89552 and 1.04478 |
+
+All four intervals overlap in one narrow strip:
+
+> **F = 0.9114**, to within ±0.016 percentage points (0.91127 to 0.91159)
+
+The check works out for every run, with the **same** value:
+
+```
+floor(1832.6 × 0.9114) = 1670      floor(691.1 × 0.9114) = 629
+floor(  50.1 × 0.9114) =   45      floor(  6.7 × 0.9114) =   6
+```
+
+So the apparent spread from 0.8955 to 0.9113 was **nothing but the
+truncation**. Behind it stands a single constant, and four runs spanning three
+orders of magnitude determine it to four digits.
 
 It is a **factor, not an offset**. That could be separated because the device
 reduces the current towards the end: as it falls from 193 to 122 mA, the ratio
