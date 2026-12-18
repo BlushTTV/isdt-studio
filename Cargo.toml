@@ -2,6 +2,13 @@
 name = "isdt-studio"
 version = "0.1.0"
 edition = "2024"
+description = "Messen und Auswerten mit ISDT-Ladegeraeten ueber USB-HID"
+repository = "https://github.com/BlushTTV/isdt-studio"
+# Der Dateiverweis statt einer SPDX-Kennung: PolyForm Noncommercial ist
+# keine von der OSI anerkannte Open-Source-Lizenz, und als solche sollte
+# sie auch nicht ausgewiesen werden.
+license-file = "LICENSE.md"
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"

@@ -385,6 +385,33 @@ nicht allgemein gelten.
 
 ---
 
+## Lizenz
+
+**[PolyForm Noncommercial 1.0.0](LICENSE.md)** — der vollständige Text liegt in
+`LICENSE.md`.
+
+Kurz gefasst, ohne Anspruch auf Vollständigkeit; es gilt der Lizenztext:
+
+| | |
+|---|---|
+| **Erlaubt** | Benutzen, verändern, weitergeben — zu jedem nichtkommerziellen Zweck |
+| | Ausdrücklich auch: Forschung, Lehre, Hobby, Vereine, Schulen, Behörden |
+| **Nicht erlaubt** | Kommerzielle Nutzung, auch der Einsatz im Rahmen eines Betriebs |
+| **Pflicht** | Wer das Programm weitergibt, gibt Lizenz und Copyright-Hinweis mit |
+
+```
+Required Notice: Copyright 2026 BlushTTV (https://github.com/BlushTTV/isdt-studio)
+```
+
+Diese Zeile ist die Namensnennung: sie muss bei jeder Weitergabe mitgehen.
+
+> **Das ist nicht „Open Source"** im Sinn der OSI-Definition, weil kommerzielle
+> Nutzung ausgeschlossen ist. Das ist so gewollt. Nur sollte niemand das
+> Projekt für quelloffen im üblichen Sinn halten — der Quelltext ist einsehbar
+> und veränderbar, aber die Nutzung ist eingeschränkt.
+
+---
+
 ## Danksagung
 
 Der Quelltext dieses Programms ist von Grund auf neu geschrieben — **es wurde
@@ -824,6 +851,33 @@ quickest way:
 Measurements from **other ISDT models or firmware versions** are particularly
 welcome. The quirks above come from a single device so far — a second source
 either makes them more solid or shows where they do not hold in general.
+
+---
+
+## Licence
+
+**[PolyForm Noncommercial 1.0.0](LICENSE.md)** — the full text is in
+`LICENSE.md`.
+
+In short, without claiming to be complete; the licence text is what counts:
+
+| | |
+|---|---|
+| **Permitted** | Use, modify, redistribute — for any noncommercial purpose |
+| | Explicitly including research, teaching, hobby use, charities, schools, government bodies |
+| **Not permitted** | Commercial use, including use in the course of running a business |
+| **Required** | Whoever passes the program on passes the licence and the copyright notice along with it |
+
+```
+Required Notice: Copyright 2026 BlushTTV (https://github.com/BlushTTV/isdt-studio)
+```
+
+That line is the attribution: it has to travel with every copy.
+
+> **This is not "Open Source"** in the sense of the OSI definition, because
+> commercial use is excluded. That is intentional. Nobody should take the
+> project for open source in the usual sense, though — the source can be read
+> and changed, but its use is restricted.
 
 ---
 
