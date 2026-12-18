@@ -385,6 +385,39 @@ nicht allgemein gelten.
 
 ---
 
+## Danksagung
+
+Der Quelltext dieses Programms ist von Grund auf neu geschrieben — **es wurde
+kein Code aus anderen Projekten übernommen**. Das Wissen über das Protokoll
+aber sehr wohl.
+
+**[isdttool](https://github.com/maxried/isdttool) von maxried** hat das
+USB-Debug-Protokoll der ISDT-Ladegeräte dokumentiert: den Rahmenaufbau, das
+Verdoppeln der `0xAA`-Bytes, die Prüfsumme und die Befehlsnummern. Ohne diese
+Vorarbeit hätte dieses Projekt bei null angefangen, mit eigenen USB-Mitschnitten
+und Raten. Die Modus- und Chemie-Tabellen dort stammen vom ISDT C4 und A4; wo
+der C4 EVO davon abweicht, ist es oben vermerkt und am Gerät nachgemessen —
+nicht als Kritik, sondern weil es ein anderes Modell ist.
+
+isdttool steht unter der **GPLv3**. Die deckt Quelltext ab, nicht die
+Protokollfakten selbst, und von dort stammt hier keine Zeile Code. Wer dieses
+Programm weitergeben will, sollte sich über die eigene Lizenz trotzdem bewusst
+entscheiden.
+
+Dazu die Bibliotheken, auf denen das Programm aufsetzt:
+
+| | |
+|---|---|
+| [egui / eframe](https://github.com/emilk/egui) | Oberfläche und Fenster |
+| [egui_plot](https://github.com/emilk/egui_plot) | die Kurven |
+| [hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | Zugang zu USB-HID |
+| [serde](https://serde.rs) · [serde_json](https://github.com/serde-rs/json) | Einstellungen und Ergebnisdateien |
+| [chrono](https://github.com/chronotope/chrono) | Zeitstempel |
+| [anyhow](https://github.com/dtolnay/anyhow) | Fehlerbehandlung |
+| [rfd](https://github.com/PolyMeilex/rfd) | Dateiauswahl des Systems |
+
+---
+
 ## Haftung und Gewähr
 
 Dieses Programm ist aus eigenem Interesse entstanden und wird **ohne jede
@@ -791,6 +824,38 @@ quickest way:
 Measurements from **other ISDT models or firmware versions** are particularly
 welcome. The quirks above come from a single device so far — a second source
 either makes them more solid or shows where they do not hold in general.
+
+---
+
+## Acknowledgements
+
+The source of this program was written from scratch — **no code was taken from
+other projects**. The knowledge of the protocol, however, was.
+
+**[isdttool](https://github.com/maxried/isdttool) by maxried** documented the
+USB debug protocol of ISDT chargers: the frame layout, the doubling of `0xAA`
+bytes, the checksum and the command numbers. Without that groundwork this
+project would have started from nothing, with its own USB captures and
+guesswork. Its mode and chemistry tables come from the ISDT C4 and A4; where
+the C4 EVO differs, it is noted above and measured on the device — not as
+criticism, but because it is a different model.
+
+isdttool is licensed under the **GPLv3**. That covers source code, not the
+protocol facts themselves, and not a line of code from it is used here. Anyone
+intending to pass this program on should still make a deliberate choice about
+their own licence.
+
+And the libraries the program is built on:
+
+| | |
+|---|---|
+| [egui / eframe](https://github.com/emilk/egui) | interface and window |
+| [egui_plot](https://github.com/emilk/egui_plot) | the curves |
+| [hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | access to USB-HID |
+| [serde](https://serde.rs) · [serde_json](https://github.com/serde-rs/json) | settings and result files |
+| [chrono](https://github.com/chronotope/chrono) | timestamps |
+| [anyhow](https://github.com/dtolnay/anyhow) | error handling |
+| [rfd](https://github.com/PolyMeilex/rfd) | the system's file picker |
 
 ---
 
