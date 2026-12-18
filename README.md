@@ -6,6 +6,8 @@
 
 **Deutsch** · [English](#isdt-studio-1)
 
+[![Fragen? Komm auf Discord](https://img.shields.io/badge/Discord-Fragen%20und%20Austausch-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
+
 </div>
 
 ![Vier Schächte in einem Lauf: einer entlädt noch, drei sind fertig](bilder/live-ansicht.png)
@@ -363,6 +365,26 @@ einer Fenstergröße, die niemand mehr greifen könnte.
 
 ---
 
+## Fragen, Rückmeldungen, eigene Messungen
+
+Wenn etwas unklar ist, sich dein Gerät anders verhält als hier beschrieben oder
+du eine Beobachtung beisteuern willst — am besten direkt auf Discord:
+
+<div align="center">
+
+[![Discord beitreten](https://img.shields.io/badge/Discord-beitreten-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
+
+**[discord.com/invite/sW4CYXz8QA](https://discord.com/invite/sW4CYXz8QA)**
+
+</div>
+
+Besonders willkommen sind Messungen an **anderen ISDT-Modellen oder
+Firmware-Ständen**. Die Eigenarten weiter oben stammen bisher von einem
+einzigen Gerät — jede zweite Quelle macht sie belastbarer oder zeigt, wo sie
+nicht allgemein gelten.
+
+---
+
 ## Haftung und Gewähr
 
 Dieses Programm ist aus eigenem Interesse entstanden und wird **ohne jede
@@ -398,6 +420,8 @@ Inhabern.
 **Measuring and evaluating with ISDT chargers** — a standalone window for Windows, macOS and Linux
 
 [Deutsch](#isdt-studio) · **English**
+
+[![Questions? Join on Discord](https://img.shields.io/badge/Discord-Questions%20and%20discussion-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
 
 </div>
 
@@ -747,6 +771,26 @@ cycle of a recording, and the catching of nonsense in the settings file — down
 to a window size nobody could grab any more.
 
 </details>
+
+---
+
+## Questions, feedback, your own measurements
+
+If something is unclear, if your device behaves differently from what is
+described here, or if you want to contribute an observation — Discord is the
+quickest way:
+
+<div align="center">
+
+[![Join on Discord](https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
+
+**[discord.com/invite/sW4CYXz8QA](https://discord.com/invite/sW4CYXz8QA)**
+
+</div>
+
+Measurements from **other ISDT models or firmware versions** are particularly
+welcome. The quirks above come from a single device so far — a second source
+either makes them more solid or shows where they do not hold in general.
 
 ---
 
