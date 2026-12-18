@@ -1,160 +1,164 @@
+<div align="center">
+
 # ISDT Studio
 
-**Deutsch** · [English](#isdt-studio-english-version)
+**Messen und Auswerten mit ISDT-Ladegeräten** — ein eigenständiges Fenster für Windows, macOS und Linux
 
-Messen und Auswerten mit ISDT-Ladegeräten, als eigenständiges Fenster für
-Windows, macOS und Linux. Spricht das Gerät direkt über USB-HID an —
-isdttool, Python oder ein Browser werden nicht gebraucht.
+**Deutsch** · [English](#isdt-studio-1)
 
-Entwickelt und geprüft am **ISDT C4 EVO**, Hardware 1.0.0.4, Firmware 2.0.0.3.
+</div>
+
+![Vier Schächte in einem Lauf: einer entlädt noch, drei sind fertig](bilder/live-ansicht.png)
+
+Das Programm spricht das Gerät direkt über USB-HID an — isdttool, Python oder
+ein Browser werden nicht gebraucht. Entwickelt und geprüft am **ISDT C4 EVO**
+(Hardware 1.0.0.4, Firmware 2.0.0.3).
 
 ---
 
-## Was es kann
+## Überblick
 
-**Live**
-Oben eine Leiste mit dem Zustand aller Schächte auf einen Blick und der Summe
-über alle. Darunter je Schacht eine Karte: Spannung, Strom, aufsummierte mAh
-und mWh, Laufzeit, Ruhespannung vor dem Lauf, Zelltyp, Temperatur und
-Innenwiderstand. Jede Karte trägt ihre Schachtfarbe als Streifen — dieselbe
-Farbe wie im Graphen und in der Ergebnistabelle.
+| | |
+|---|---|
+| **Live** | Je Schacht eine Karte: Spannung, Strom, mAh, mWh, Laufzeit, Ruhespannung, Zelltyp, Temperatur, Innenwiderstand — dazu Spannungsverlauf und Fortschrittsbalken |
+| **Eigene Zählung** | mAh und mWh werden selbst integriert, über die echten Messintervalle statt über einen festen Takt |
+| **Automatik** | Die Aufzeichnung startet, sobald irgendwo Strom fließt, und endet, wenn keiner mehr fließt |
+| **Auswertung** | Zusätzlich zur tatsächlichen Entnahme das Ergebnis gegen frei wählbare Schwellen, etwa 1,00 / 0,90 / 0,80 V |
+| **Export** | Je Lauf CSV und JSON, wahlweise mit Dezimalkomma für deutsches Excel; Tabellen per Klick in die Zwischenablage |
+| **Vergleich** | Mehrere gespeicherte Läufe auswählen und ihre Kurven übereinanderlegen |
 
-In einem laufenden Durchgang zeigt die Karte zusätzlich den **Spannungsverlauf**
-als schmale Linie und einen **Fortschrittsbalken**: beim Entladen den Weg von
-der Startspannung bis zur Auswerteschwelle, beim Laden die Angabe des Geräts.
-
-Je Schacht ein Kürzel (z. B. `GG`, `VMP`, `DP`); es bleibt über einen Neustart
-hinweg erhalten. Darunter die Kurven, wahlweise über Zeit, über mAh oder über
-mWh.
-
-**Ergebnisse**
 Ein Durchgang endet, **wenn das Ladegerät selbst umschaltet** — nicht bei einer
-Spannung. Was entladen oder geladen wird und bis wohin, wird am Gerät
-eingestellt; das Programm schreibt nur mit. Das Ergebnis wird sofort
-festgehalten, bevor das Gerät seine Zähler zurücksetzt.
+Spannung. Was entladen oder geladen wird, wird am Gerät eingestellt; das
+Programm schreibt nur mit und hält das Ergebnis fest, bevor das Gerät seine
+Zähler zurücksetzt.
 
-Eine Spalte **Art** trennt Entlade- von Ladedurchgängen. Beim Laden steigt die
-Spannung; eine Endspannung auszuwerten ergäbe dabei keinen Sinn, deshalb bleiben
-die Schwellenspalten dort leer statt zu raten.
+## Schnellstart
 
-Die Tabelle zeigt zusätzlich, was herausgekommen wäre, wenn die Endspannung
-1,00 V, 0,90 V oder 0,80 V gewesen wäre — die Schwellen sind in den
-Einstellungen frei wählbar. Werte unterhalb des tatsächlich
-gemessenen Bereichs sind violett und als hochgerechnet gekennzeichnet, nicht
-als gemessen.
+```
+cargo build --release          # Rust ab Edition 2024 (Toolchain 1.85+)
+isdt-studio --probe            # Gerät kurz prüfen und beenden
+isdt-studio                    # Oberfläche starten
+```
 
-Ein Schacht kann in einer Aufzeichnung mehrere Durchgänge haben. Schaltet das
-Gerät vom Entladen aufs Laden um, wird der Entladedurchgang abgeschlossen und
-ein neuer begonnen; beide bleiben erhalten.
+Unter **Windows** und **macOS** ist nichts vorzubereiten. Unter **Linux**
+werden `libudev-dev` und `pkg-config` zum Bauen gebraucht, dazu eine
+udev-Regel — siehe unten.
 
-**Vergleich**
-Mehrere gespeicherte Läufe auswählen und ihre Kurven übereinanderlegen.
-
-**Die Graphen bedienen**
-Mausrad zoomt, Ziehen verschiebt, die rechte Maustaste rahmt einen Bereich ein,
-die Knöpfe `−` und `+` zoomen schrittweise. Der Graph nimmt immer den Platz, den
-das Fenster übrig lässt; die Trennlinie zu den Karten lässt sich mit der Maus
-verschieben.
-
-Die Hochachse spannt mindestens 50 mV auf. Ohne diese Grenze zieht der Graph
-drei Millivolt Rauschen über die volle Höhe auseinander, und aus einer ruhig
-laufenden Entladung wird eine Klippe. Wer von Hand zoomt, kommt beliebig nah
-heran.
-
-**Mitlaufen** hält den Ausschnitt so, dass der neueste Messpunkt immer zu sehen
-ist. Sobald du selbst ziehst oder zoomst, schaltet es sich ab, damit dir die
-Ansicht nicht unter den Händen wegspringt; *Ansicht zurücksetzen* schaltet es
-wieder ein.
-
-**Gerät**
-Modell, Name, Hardware-, Bootloader- und Firmware-Stand, Schachtzahl samt
-Bauform, beide Seriennummern. Darunter eine Tabelle mit **allen** Rohwerten je
-Schacht, auch denen, deren Bedeutung nicht gesichert ist. Der Mauszeiger über
-Modus und Chemie sagt, wie sicher die jeweilige Deutung ist.
-
-Dazu das Umbenennen des Geräts, mit Warnung und Bestätigungshäkchen, weil das
-Gerät danach sofort neu startet.
-
-Die Tabelle lässt sich als Datei speichern oder mit einem Klick **in die
-Zwischenablage** legen — mit Tabulatoren getrennt, also direkt in eine
-Tabellenkalkulation einfügbar.
-
-**Einstellungen**
-Alles dort wirkt sofort und wird gespeichert; beim nächsten Start steht es
-wieder so. Die Datei dazu ist lesbares JSON und darf von Hand geändert werden —
-Unsinn darin wird beim Laden stillschweigend auf sinnvolle Werte gezogen.
-
-- *Messung*: Abfragetakt mit Schnellwahl, nur bei Änderung aufzeichnen, auch
-  stromlose Schächte aufzeichnen.
-- *Automatik*: Aufzeichnung **selbsttätig starten**, sobald irgendwo Strom
-  fließt, und **selbsttätig beenden**, wenn eine einstellbare Zeit lang nirgends
-  mehr Strom geflossen ist. Beides zusammen heißt: das Gerät bedienen, der Rest
-  passiert von allein — auch wenn niemand am Rechner sitzt.
-  Dazu eine Untergrenze: beim Einlegen einer Zelle zuckt kurz Strom, bevor das
-  Gerät seinen Durchgang wirklich beginnt, und daraus entsteht sonst eine
-  Ergebniszeile von unter einer Milliamperestunde. Durchgänge unterhalb der
-  Grenze werden nicht festgehalten; im Protokoll steht, dass sie verworfen
-  wurden. Beim Beenden **von Hand** gilt die Grenze nicht — wer selbst auf
-  Stop drückt, will das Ergebnis sehen.
-- *Auswertung*: Endspannung und beliebig viele weitere Schwellen, einzeln
-  hinzufügbar und entfernbar.
-- *Dateien*: Zahlen mit **Dezimalkomma** schreiben, damit deutsches Excel sie
-  als Zahlen liest und nicht als Text. Speicherort wählen und öffnen.
-- *Aussehen*: helles oder dunkles Thema, sechs Akzentfarben,
-  Oberflächengröße, abgerundete Ecken.
-
-Auch die Größe des Fensters und ob es maximiert war wird gemerkt. Nur die
-Größe, nicht die Position: ein Platz auf einem zweiten Bildschirm, den es beim
-nächsten Start nicht mehr gibt, wäre ein Fenster, das niemand mehr sieht.
-- *Tastenkürzel* und *Protokoll*.
-
-**Tastenkürzel**
-`Leertaste` startet und beendet die Aufzeichnung, `1` bis `5` wechseln den
-Reiter, `F5` verbindet neu. Sie gelten nur, solange kein Eingabefeld den Fokus
-hat — sonst ließe sich kein Kürzel mit Leerzeichen mehr tippen.
+> **Nur Lesebefehle.** Bootloader, Firmware schreiben oder prüfen und
+> Rohbefehle sind bewusst nicht umgesetzt: ein Fehlgriff dort macht das Gerät
+> unbrauchbar, und zum Messen braucht es sie nicht. Geschrieben wird genau ein
+> Befehl, das Umbenennen.
 
 ---
 
-## Was es bewusst *nicht* kann
+<details>
+<summary><b>Oberfläche im Einzelnen</b></summary>
 
-Wechsel in den Bootloader, Firmware schreiben oder prüfen, und Rohbefehle sind
-nicht umgesetzt. Ein Fehlgriff dort macht das Gerät unbrauchbar, und zum Messen
-und Auswerten braucht es sie nicht. Geschrieben wird genau ein einziger Befehl:
-das Umbenennen.
+<br>
 
----
+**Live.** Oben eine Leiste mit dem Zustand aller Schächte und der Summe über
+alle. Jede Karte trägt ihre Schachtfarbe als Streifen — dieselbe Farbe wie im
+Graphen und in der Ergebnistabelle. In einem laufenden Durchgang zeigt sie den
+Spannungsverlauf als schmale Linie und einen Fortschrittsbalken: beim Entladen
+den Weg von der Startspannung bis zur Auswerteschwelle, beim Laden die Angabe
+des Geräts. Je Schacht ein Kürzel (`GG`, `VMP`, `DP`), das einen Neustart
+überdauert.
 
-## Bauen
+**Ergebnisse.** Eine Spalte *Art* trennt Entlade- von Ladedurchgängen. Beim
+Laden steigt die Spannung; eine Endspannung auszuwerten ergäbe dabei keinen
+Sinn, deshalb bleiben die Schwellenspalten dort leer statt zu raten. Werte
+unterhalb des tatsächlich gemessenen Bereichs sind violett und als
+hochgerechnet gekennzeichnet. Ein Schacht kann in einer Aufzeichnung mehrere
+Durchgänge haben: schaltet das Gerät vom Entladen aufs Laden um, wird der
+Entladedurchgang abgeschlossen und ein neuer begonnen — beide bleiben erhalten.
 
-Rust ab Edition 2024 (Toolchain 1.85 oder neuer).
+**Graphen.** Mausrad zoomt, Ziehen verschiebt, die rechte Maustaste rahmt einen
+Bereich ein. Die Hochachse spannt mindestens 50 mV auf; ohne diese Grenze zieht
+der Graph drei Millivolt Rauschen über die volle Höhe auseinander, und aus
+einer ruhig laufenden Entladung wird eine Klippe. *Mitlaufen* hält den neuesten
+Messpunkt im Bild und schaltet sich ab, sobald du selbst ziehst oder zoomst.
+
+**Gerät.** Modell, Name, alle Versionsstände, Schachtzahl samt Bauform, beide
+Seriennummern — dazu eine Tabelle mit **allen** Rohwerten je Schacht, auch
+denen, deren Bedeutung nicht gesichert ist. Der Mauszeiger über Modus und
+Chemie sagt, wie sicher die jeweilige Deutung ist.
+
+**Tastenkürzel.** `Leertaste` startet und beendet die Aufzeichnung, `1`–`5`
+wechseln den Reiter, `F5` verbindet neu. Sie gelten nur, solange kein
+Eingabefeld den Fokus hat.
+
+</details>
+
+<details>
+<summary><b>Einstellungen</b></summary>
+
+<br>
+
+Alles wirkt sofort und wird gespeichert. Die Datei dazu ist lesbares JSON und
+darf von Hand geändert werden — Unsinn darin wird beim Laden stillschweigend
+auf sinnvolle Werte gezogen.
+
+| Bereich | Inhalt |
+|---|---|
+| *Messung* | Abfragetakt, nur bei Änderung aufzeichnen, stromlose Schächte mitschreiben |
+| *Automatik* | Selbsttätig starten und beenden; Untergrenze für Kleinstdurchgänge |
+| *Auswertung* | Endspannung und beliebig viele weitere Schwellen |
+| *Dateien* | Dezimalkomma, Speicherort wählen und öffnen |
+| *Aussehen* | Helles oder dunkles Thema, sechs Akzentfarben, Oberflächengröße, runde Ecken |
+
+Zur **Untergrenze**: beim Einlegen einer Zelle zuckt kurz Strom, bevor das
+Gerät seinen Durchgang wirklich beginnt. Daraus entstünde sonst eine
+Ergebniszeile von unter einer Milliamperestunde. Durchgänge unterhalb der
+Grenze werden verworfen; im Protokoll steht, dass sie es wurden. Beim Beenden
+**von Hand** gilt die Grenze nicht — wer selbst auf Stop drückt, will das
+Ergebnis sehen.
+
+Auch Fenstergröße und Maximierung werden gemerkt. Nur die Größe, nicht die
+Position: ein Platz auf einem zweiten Bildschirm, den es beim nächsten Start
+nicht mehr gibt, wäre ein Fenster, das niemand mehr sieht.
+
+</details>
+
+<details>
+<summary><b>Wo die Daten landen</b></summary>
+
+<br>
+
+| System | Ordner |
+|---|---|
+| Windows | `%APPDATA%\isdt-studio\laeufe` |
+| macOS | `~/Library/Application Support/isdt-studio/laeufe` |
+| Linux | `~/.local/share/isdt-studio/laeufe` |
+
+Je Lauf ein Ordner mit drei Dateien:
+
+* **`messwerte.csv`** — jeder aufgezeichnete Messpunkt
+* **`ergebnisse.csv`** — Endergebnisse je Schacht, inklusive der Schwellen
+* **`ergebnisse.json`** — dasselbe strukturiert, mit den Begründungstexten
+
+Trennzeichen ist `;`, das Dezimaltrennzeichen normalerweise `.`. In den
+Einstellungen lässt sich auf `,` umstellen, damit deutsches Excel die Spalten
+als Zahlen liest statt als Text; Zeitstempel bleiben davon unberührt.
+
+Die Einstellungen selbst liegen eine Ebene darüber in `einstellungen.json`,
+also **neben** dem Ordner `laeufe` und nicht darin: ein anderer Speicherort für
+die Messungen soll nicht die Kürzel und das Farbthema mitnehmen.
+
+Ein anderer Ort geht mit `isdt-studio --runs-dir <Pfad>`.
+
+</details>
+
+<details>
+<summary><b>Linux: udev-Regel</b></summary>
+
+<br>
 
 ```
-cargo build --release
+sudo apt install libudev-dev pkg-config              # Debian, Ubuntu
+sudo dnf install systemd-devel pkgconf-pkg-config    # Fedora
 ```
 
-Das Ergebnis liegt in `target/release/` als `isdt-studio` beziehungsweise
-`isdt-studio.exe`.
-
-### Windows
-
-Keine Vorbereitung nötig. HID geht über die systemeigene `hid.dll`.
-
-### macOS
-
-Keine Vorbereitung nötig; hidapi spricht IOKit an. Ein Ladegerät ist kein
-Tastatur- oder Zeigegerät, deshalb verlangt macOS dafür keine Freigabe für
-Eingabeüberwachung.
-
-### Linux
-
-Zum Bauen werden die udev-Entwicklungsdateien gebraucht:
-
-```
-sudo apt install libudev-dev pkg-config      # Debian, Ubuntu
-sudo dnf install systemd-devel pkgconf-pkg-config   # Fedora
-```
-
-Damit das Gerät **ohne root** geöffnet werden kann, eine udev-Regel anlegen:
+Damit das Gerät **ohne root** geöffnet werden kann:
 
 ```
 sudo tee /etc/udev/rules.d/99-isdt.rules >/dev/null <<'EOF'
@@ -168,56 +172,12 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 Danach das Gerät einmal ab- und wieder anstecken. Ohne diese Regel meldet das
 Programm, das Ladegerät sei nicht erreichbar.
 
----
+</details>
 
-## Aufrufe
+<details>
+<summary><b>Zum Abfragetakt</b></summary>
 
-```
-isdt-studio                      Oberfläche starten
-isdt-studio --probe              Gerät kurz prüfen und beenden
-isdt-studio --runs-dir <Pfad>    anderen Speicherort verwenden
-```
-
-`--probe` ist der schnellste Weg, um zu sehen, ob das Gerät überhaupt antwortet:
-
-```
-Gefundene Geraete: 1
-  28e9:028a  SMART SMART Device
-Verbindungstest: true
-Modell C4EVO  Name C4EVO  HW 1.0.0.4  Bootloader 1.1.0.1  Anwendung 2.0.0.3
-Schaechte: 6
-  Schacht 1: 1.125 V  +0.000 A  Modus 7 (Lagerung)  69 mAh  55 mWh
-  ...
-Letzte Einzelabfrage: 9.98 ms
-```
-
----
-
-## Wo die Daten landen
-
-| System  | Ordner |
-|---------|--------|
-| Windows | `%APPDATA%\isdt-studio\laeufe` |
-| macOS   | `~/Library/Application Support/isdt-studio/laeufe` |
-| Linux   | `~/.local/share/isdt-studio/laeufe` |
-
-Je Lauf ein Ordner mit drei Dateien:
-
-* **`messwerte.csv`** — jeder aufgezeichnete Messpunkt
-* **`ergebnisse.csv`** — Endergebnisse je Schacht, inklusive der Schwellen
-* **`ergebnisse.json`** — dasselbe strukturiert, mit den Begründungstexten
-
-Trennzeichen ist `;`. Das Dezimaltrennzeichen ist normalerweise `.`; in den
-Einstellungen lässt sich auf `,` umstellen, damit deutsches Excel die Spalten
-als Zahlen liest statt als Text. Zeitstempel bleiben davon unberührt.
-
-Die Einstellungen selbst liegen eine Ebene darüber in `einstellungen.json`,
-also neben dem Ordner `laeufe` und nicht darin: ein anderer Speicherort für die
-Messungen soll nicht die Kürzel und das Farbthema mitnehmen.
-
----
-
-## Zum Abfragetakt
+<br>
 
 Am C4 EVO gemessen:
 
@@ -227,27 +187,25 @@ Am C4 EVO gemessen:
 | Durchlauf über sechs Schächte | **60 ms** |
 | Abstand neuer Gerätewerte | **etwa 1 s** |
 
-Daraus folgt: schneller abzufragen als etwa einmal pro Sekunde bringt **keine
-neuen Daten**. Das Programm fragt deshalb häufig ab (voreingestellt alle
-200 ms), zeichnet einen Punkt aber nur auf, wenn sich der Wert tatsächlich
-geändert hat. Das bringt
+Schneller abzufragen als etwa einmal pro Sekunde bringt also **keine neuen
+Daten**. Das Programm fragt trotzdem häufig ab (voreingestellt alle 200 ms),
+zeichnet einen Punkt aber nur auf, wenn sich der Wert geändert hat. Das bringt
+den Zeitpunkt jedes neuen Gerätewerts auf eine Abfrageperiode genau, keine
+Dubletten in der Datei und eine Integration über die echten Messintervalle.
 
-* den Zeitpunkt jedes neuen Gerätewerts auf eine Abfrageperiode genau,
-* keine Dubletten in der Datei,
-* eine Integration über die echten Messintervalle.
+Der Zeitfehler **häuft sich nicht auf**: die Fehler benachbarter Intervalle
+heben sich gegenseitig auf, übrig bleibt höchstens eine Abfrageperiode am
+Anfang und am Ende. Bei 200 ms und sechs Stunden Laufzeit sind das 0,002 %.
 
-Der Zeitfehler **häuft sich dabei nicht auf**: die Fehler benachbarter
-Intervalle heben sich gegenseitig auf, übrig bleibt höchstens eine
-Abfrageperiode am Anfang und am Ende des Laufs. Bei 200 ms und einem Lauf über
-sechs Stunden sind das 0,002 %.
+</details>
 
----
+<details>
+<summary><b>Eigenarten des C4 EVO — alles am Gerät nachgemessen</b></summary>
 
-## Eigenarten des C4 EVO
+<br>
 
-Alles hier wurde am Gerät nachgemessen, nicht aus Unterlagen übernommen.
+### Die Modustabelle liegt um eins über der von isdttool
 
-**Die Modustabelle liegt um eins über der von isdttool.**
 Was dort 3, 4, 5, 6 heißt — lädt, geladen, entlädt, entladen —, meldet der
 C4 EVO als 4, 5, 6, 7. Alle vier wurden am Gerät beobachtet:
 
@@ -260,19 +218,17 @@ C4 EVO als 4, 5, 6, 7. Alle vier wurden am Gerät beobachtet:
 
 Wer isdttools Benennung übernimmt, liest einen **laufenden** Durchgang als
 abgeschlossen — genau andersherum. Das Programm erkennt einen Lauf deshalb
-**am Stromfluss**, nicht an der Modus-ID. Das Vorzeichen trennt sauber:
-entladen ist negativ, laden positiv.
+**am Stromfluss**: entladen ist negativ, laden positiv.
 
-**Die Zähler des Geräts laufen anders als die des Programms — zweifach.**
+### Die Zähler des Geräts laufen anders — zweifach
 
-*Anderer Nullpunkt.* Kapazität und Energie, die das Gerät meldet, zählen ab
-dem Moment, in dem *das Gerät* den Durchgang begonnen hat. Die Aufzeichnung
-startet später, also stehen dort größere Zahlen. In einem Lauf vom 16.12.2026
-lag dieser Vorlauf bei 89 Minuten und 259 mAh.
+**Anderer Nullpunkt.** Kapazität und Energie des Geräts zählen ab dem Moment,
+in dem *das Gerät* den Durchgang begonnen hat. Die Aufzeichnung startet später.
+In einem Lauf vom 16.12.2026 lag dieser Vorlauf bei 89 Minuten und 259 mAh.
 
-*Fester Faktor.* Über denselben Lauf — 4,5 Stunden, 23 453 Messpunkte — zählte
-das Gerät 783 mAh, während die Integration **seiner eigenen gemeldeten
-Ströme** 860,2 mAh ergab. Das wiederholt sich:
+**Fester Faktor.** Über denselben Lauf — 4,5 Stunden, 23 453 Messpunkte —
+zählte das Gerät 783 mAh, während die Integration *seiner eigenen gemeldeten
+Ströme* 860,2 mAh ergab:
 
 | Lauf | eigen | Gerät | Verhältnis |
 |---|---|---|---|
@@ -282,42 +238,38 @@ Ströme** 860,2 mAh ergab. Das wiederholt sich:
 
 Es ist ein **Faktor, kein Versatz**. Das ließ sich trennen, weil das Gerät
 gegen Ende den Strom zurücknimmt: fällt er von 193 auf 122 mA, bleibt das
-Verhältnis bei 0,907 bis 0,917, während die Differenz von 18 auf 11 mA
-mitwandert. Ein fester Stromversatz müsste genau andersherum aussehen.
+Verhältnis bei 0,907–0,917, während die Differenz von 18 auf 11 mA mitwandert.
+Ein fester Stromversatz sähe genau andersherum aus. Eine Lastpause scheidet
+ebenfalls aus: in 8 739 Messpunkten kein einziger Nullstrom, keine
+Spannungserholung, und die Zeit passt auf die Sekunde.
 
-Eine Lastpause als Erklärung scheidet aus: in 8 739 Messpunkten gibt es keinen
-einzigen Nullstrom und keine Spannungserholung. Die Zeit passt auf die
-Sekunde.
-
-**Am Display gegengeprüft — die Abweichung liegt im Gerät.**
-Am 18.12.2026 wurden Spannung und Strom direkt am Display abgelesen und mit
-dem verglichen, was über USB ankommt:
+### Am Display gegengeprüft — die Abweichung liegt im Gerät
 
 | | Display | Software |
 |---|---|---|
 | Schacht 1 | 1,29 V · −0,39 A | 1,291 V · −0,392 A |
 | Schacht 4 | 1,44 V · −0,29 A | 1,463 V · −0,291 A |
 
-Beides wird also richtig dekodiert — auch bei doppeltem Strom. Damit ist
-entschieden: das Gerät zählt weniger, als sein eigener gemeldeter Strom
-hergibt. Für den Vergleich von Zellen untereinander ändert der feste Faktor
-ohnehin nichts an der Rangfolge.
+Beides wird richtig dekodiert, auch bei doppeltem Strom. Damit steht fest: das
+Gerät zählt weniger, als sein eigener gemeldeter Strom hergibt. Für den
+Vergleich von Zellen untereinander ändert ein fester Faktor nichts an der
+Rangfolge.
 
-*Die Spannungsmessung ist extern geprüft.* Am 18.12.2026 wurden vier Zellen
-reihum in alle vier Schächte gelegt und jeweils mit einem Multimeter davor und
-danach gegengemessen — 16 Messungen. Mittlere Abweichung je Schacht: −2,1 /
-−1,1 / −0,6 / +0,9 mV bei rund 1,45 V, also höchstens **0,14 %**. Das Muster
-ist bei allen vier Zellen gleich, die Schachtversätze sind also reproduzierbar
-und kein Rauschen.
+**Die Spannungsmessung ist extern geprüft.** Vier Zellen reihum in alle vier
+Schächte, jeweils mit einem Multimeter davor und danach gegengemessen — 16
+Messungen. Mittlere Abweichung je Schacht: −2,1 / −1,1 / −0,6 / +0,9 mV bei
+rund 1,45 V, also höchstens **0,14 %**. Das Muster ist bei allen vier Zellen
+gleich, die Schachtversätze sind also reproduzierbar und kein Rauschen. Damit
+scheidet eine verschobene interne Referenz als Erklärung für den
+9-Prozent-Faktor praktisch aus — sonst müsste die Spannung mitwandern. Übrig
+bleibt der Strompfad über den eigenen Shunt, der sich nur mit einer Messung in
+Reihe prüfen ließe.
 
-Das schließt eine Erklärung für den 9-Prozent-Faktor praktisch aus: wäre die
-interne Referenz des Geräts verschoben, müsste die Spannung mitwandern. Tut
-sie nicht. Übrig bleibt der Strompfad, der über einen eigenen Shunt läuft und
-sich nur mit einer Messung in Reihe prüfen ließe.
+### Warum die Energie anders danebenliegt
 
-*Warum die Energie anders danebenliegt.* Das Gerät rechnet die Energie mit der
-Spannung **an der Last**, also abzüglich des Abfalls am Innenwiderstand. Am
-besten belegt durch einen Lauf über 2:27:39 mit 17 938 Messpunkten:
+Das Gerät rechnet die Energie mit der Spannung **an der Last**, also abzüglich
+des Abfalls am Innenwiderstand. Belegt durch einen Lauf über 2:27:39 mit
+17 938 Messpunkten:
 
 | | eigen | Gerät | Verhältnis |
 |---|---|---|---|
@@ -330,72 +282,62 @@ mit dem Kapazitätsverhältnis überein. Damit erklärt **ein einziger**
 Mechanismus beide Zähler: derselbe Faktor von rund 0,91, und die Energie
 zusätzlich an der Last statt an der Zelle gemessen.
 
-Das Programm zeigt bewusst die Energie, die **die Zelle abgibt**, nicht die,
-die an der Last ankommt — beim Vergleich von Zellen interessiert, was in der
-Zelle steckt, nicht wie viel davon im Innenwiderstand dieses Ladegeräts
-hängenbleibt.
+Das Programm zeigt bewusst die Energie, die **die Zelle abgibt** — beim
+Vergleich von Zellen interessiert, was in der Zelle steckt, nicht wie viel
+davon im Innenwiderstand dieses Ladegeräts hängenbleibt.
 
-*Nebenbefund zum Protokoll.* Das Feld `power_raw` (Byte 14–15 der
+**Nebenbefund zum Protokoll.** Das Feld `power_raw` (Byte 14–15 der
 Messantwort) ist genau diese Nettoleistung und **nicht** `U·I`: die Formel
 `(U − |I|·R)·I` trifft 165 von 167 Messpunkten auf 5 % genau. Gelegentlich
 meldet das Feld 0, obwohl Strom fließt; diese Ausreißer gehören
-herausgefiltert. Es steht als Spalte `dev_leistung_roh` in der
-Messwertdatei.
+herausgefiltert. Es steht als Spalte `dev_leistung_roh` in der Messwertdatei.
 
-Die Ergebnistabelle rechnet immer selbst; die Zähler des Geräts stehen
-daneben, damit der Unterschied sichtbar bleibt.
+### Kein harter Schnitt an der Endspannung, sondern ein Nachlauf
 
-**Kein harter Schnitt an der Endspannung, sondern ein Nachlauf.**
-Bei eingestellten 0,90 V hält das Gerät die Zelle auf dieser Spannung und
-senkt stattdessen den Strom. In einem vollständigen Lauf am 16.12.2026 wurden
-0,90 V bei 841,9 mAh zum ersten Mal erreicht; danach lief das Gerät noch
-505 Sekunden bei konstant 0,900 V weiter, während der Strom von 0,155 auf
-0,096 A zurückging, und kam auf 860,2 mAh — gut zwei Prozent Nachlauf.
+Bei eingestellten 0,90 V hält das Gerät die Zelle auf dieser Spannung und senkt
+stattdessen den Strom. In einem vollständigen Lauf wurden 0,90 V bei
+841,9 mAh zum ersten Mal erreicht; danach lief das Gerät noch 505 Sekunden bei
+konstant 0,900 V weiter, während der Strom von 0,155 auf 0,096 A zurückging,
+und kam auf 860,2 mAh — gut zwei Prozent Nachlauf.
 
-Das sind zwei verschiedene Zahlen, und beide stehen in der Tabelle: die
-Schwellenspalte `mAh 0,90 V` zählt bis zum **ersten Erreichen** der Schwelle
-und beantwortet damit „was hätte ein reiner Konstantstrom-Test ergeben"; die
-Spalte `mAh` nennt die **tatsächlich entnommene** Menge einschließlich
-Nachlauf. Eine Schwellenspalte darf deshalb kleiner sein als die Spalte `mAh`,
-auch wenn die Endspannung genau der Schwelle entspricht. Dieser Rest gehört zur Messung dazu. Deshalb beendet **keine Spannung**
-einen Durchgang, sondern allein das Umschalten des Geräts. Die Endspannung in
-den Einstellungen ist eine reine Auswerteschwelle.
+Beide Zahlen stehen in der Tabelle: die Schwellenspalte `mAh 0,90 V` zählt bis
+zum **ersten Erreichen** der Schwelle und beantwortet „was hätte ein reiner
+Konstantstrom-Test ergeben"; die Spalte `mAh` nennt die **tatsächlich
+entnommene** Menge einschließlich Nachlauf. Eine Schwellenspalte darf deshalb
+kleiner sein als `mAh`, auch wenn die Endspannung genau der Schwelle
+entspricht.
 
-Ein abgeschlossener Schacht bleibt gesperrt, bis der Strom wirklich versiegt —
-sonst würde der abklingende Reststrom als neuer Durchgang gewertet und das
-festgehaltene Ergebnis mit 0 mAh überschrieben.
+Dieser Rest gehört zur Messung. Deshalb beendet **keine Spannung** einen
+Durchgang, sondern allein das Umschalten des Geräts; die Endspannung in den
+Einstellungen ist eine reine Auswerteschwelle. Ein abgeschlossener Schacht
+bleibt gesperrt, bis der Strom wirklich versiegt — sonst würde der abklingende
+Reststrom als neuer Durchgang gewertet und das Ergebnis mit 0 mAh
+überschrieben. Umgekehrt gilt ein Durchgang erst nach **vier Sekunden** ohne
+Strom als beendet, damit ein kurzes Aussetzen nicht zwei Bruchstücke erzeugt.
 
-Umgekehrt gilt ein Durchgang erst als beendet, wenn **vier Sekunden lang**
-kein Strom geflossen ist. Setzt das Gerät zwischendurch kurz aus, bleibt es
-ein Lauf statt zweier Bruchstücke. Integriert wird in dieser Wartezeit
-nichts, am Messwert ändert sie also nichts.
+### Kleinere Befunde
 
-**Schacht 5 und 6 nehmen keine AAA oder AA auf**, sondern nur große Rundzellen
-von 16650 bis 26700. Für einen leeren Schacht meldet das Gerät trotzdem
-„automatisch AAA" — ein Vorgabewert, keine Messung. Die Oberfläche zeigt
-stattdessen die tatsächliche Bauform.
+* **Schacht 5 und 6 nehmen keine AAA oder AA auf**, sondern nur große
+  Rundzellen von 16650 bis 26700. Für einen leeren Schacht meldet das Gerät
+  trotzdem „automatisch AAA" — ein Vorgabewert, keine Messung.
+* **Das Widerstandsfeld ist in mΩ**, gegen das Display geprüft. isdttool
+  beschriftet es als „Ohm", das ist ein Versehen aus älteren Modellen. Werte an
+  fast leeren AAA-Alkaline liegen bei 457 bis 827 mΩ. Das Display rundet auf,
+  der übertragene Wert ab — ein Unterschied von 1 ist normal.
+* **Chemie-ID 4** wird vom C4 EVO verwendet und fehlt in isdttools Tabelle.
+* **Nicht vorhandene Schächte** werden mit Unsinn beantwortet (etwa
+  202 649 mAh). Die Schachtzahl wird deshalb über eine Plausibilitätsprüfung
+  ermittelt.
+* **Seriennummer und Sensorwerte** (0xC8 und 0xF8) beantwortet der C4 EVO
+  nicht. Das ist kein Fehler, und das Programm sagt das auch so. Die
+  Seriennummer steht in der USB-Beschreibung.
 
-**Das Widerstandsfeld ist in mΩ.**
-Gegen das Gerätedisplay geprüft — die angezeigte Zahl stimmt mit der am Gerät
-überein. isdttool beschriftet das Feld als „Ohm", das ist ein Versehen; seine
-Tabelle stammt von älteren Modellen. Gemessene Werte an fast leeren
-AAA-Alkaline liegen bei 457 bis 827 mΩ. Das Display rundet auf, der
-übertragene Wert ab — ein Unterschied von 1 ist normal.
+</details>
 
-**Chemie-ID 4** wird vom C4 EVO verwendet und fehlt in der Tabelle von
-isdttool.
+<details>
+<summary><b>Aufbau des Quelltexts</b></summary>
 
-**Nicht vorhandene Schächte** werden mit Unsinn beantwortet (etwa 202 649 mAh).
-Die Schachtzahl wird deshalb über eine Plausibilitätsprüfung ermittelt, mit der
-üblichen Zahl je Modell als Rückfallwert.
-
-**Seriennummer und Sensorwerte** (Befehle 0xC8 und 0xF8) beantwortet der C4 EVO
-nicht. Das ist kein Fehler, und das Programm sagt das auch so. Die
-Seriennummer steht aber in der USB-Beschreibung.
-
----
-
-## Aufbau
+<br>
 
 | Datei | Inhalt |
 |---|---|
@@ -414,165 +356,173 @@ cargo test
 
 54 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
 Integration samt Sperre gegen den Reststrom, der vollständige Lebenslauf eines
-Mitschnitts und das Einfangen von Unsinn in der Einstellungsdatei — bis hin zu einer
-Fenstergröße, die niemand mehr greifen könnte.
+Mitschnitts und das Einfangen von Unsinn in der Einstellungsdatei — bis hin zu
+einer Fenstergröße, die niemand mehr greifen könnte.
+
+</details>
 
 <br>
 
 ---
----
 
-<br>
+<div align="center">
 
-# ISDT Studio (English version)
+# ISDT Studio
+
+**Measuring and evaluating with ISDT chargers** — a standalone window for Windows, macOS and Linux
 
 [Deutsch](#isdt-studio) · **English**
 
-Measuring and evaluating with ISDT chargers, as a standalone window for
-Windows, macOS and Linux. It talks to the device directly over USB-HID —
-isdttool, Python or a browser are not needed.
+</div>
 
-Developed and verified on the **ISDT C4 EVO**, hardware 1.0.0.4,
-firmware 2.0.0.3.
+![Four slots in one run: one still discharging, three finished](bilder/live-ansicht.png)
+
+The program talks to the device directly over USB-HID — no isdttool, no Python,
+no browser. Developed and verified on the **ISDT C4 EVO** (hardware 1.0.0.4,
+firmware 2.0.0.3). The interface and all program output are in German.
 
 ---
 
-## What it does
+## Overview
 
-**Live**
-A strip along the top shows the state of every slot at a glance, together with
-the totals across all of them. Below it, one card per slot: voltage, current,
-accumulated mAh and mWh, elapsed time, resting voltage before the run, cell
-type, temperature and internal resistance. Each card carries its slot colour as
-a stripe — the same colour used in the graph and in the results table.
+| | |
+|---|---|
+| **Live** | One card per slot: voltage, current, mAh, mWh, elapsed time, resting voltage, cell type, temperature, internal resistance — plus a voltage trace and a progress bar |
+| **Its own counting** | mAh and mWh are integrated here, over the real measurement intervals rather than a fixed tick |
+| **Automation** | Recording starts as soon as current flows anywhere and ends once none does |
+| **Evaluation** | Besides the amount actually drawn, the result against freely chosen thresholds such as 1.00 / 0.90 / 0.80 V |
+| **Export** | CSV and JSON per run, optionally with a decimal comma for German Excel; tables to the clipboard with one click |
+| **Comparison** | Select several stored runs and overlay their curves |
 
-During a run the card also shows the **voltage trace** as a thin line and a
-**progress bar**: when discharging, the way from the starting voltage down to
-the evaluation threshold; when charging, the figure the device reports.
-
-Each slot takes a short label (`GG`, `VMP`, `DP`); it survives a restart. Below
-that are the curves, plotted against time, against mAh or against mWh.
-
-**Results**
 A run ends **when the charger itself switches over** — not at a voltage. What
-is discharged or charged, and down to where, is set on the device; the program
-only writes it down. The result is captured immediately, before the device
-resets its counters.
+is discharged or charged is set on the device; the program only writes it down
+and captures the result before the device resets its counters.
 
-An **Art** (kind) column separates discharge runs from charge runs. Voltage
-rises while charging, so evaluating an end voltage there would make no sense;
-the threshold columns stay empty instead of guessing.
+## Quick start
 
-The table also shows what the result would have been with an end voltage of
-1.00 V, 0.90 V or 0.80 V — the thresholds can be chosen freely in the settings.
-Values below the range actually measured are shown in violet and marked as
-extrapolated rather than measured.
+```
+cargo build --release          # Rust from edition 2024 (toolchain 1.85+)
+isdt-studio --probe            # check the device briefly and exit
+isdt-studio                    # start the interface
+```
 
-One slot can hold several runs within a single recording. If the device
-switches from discharging to charging, the discharge run is closed and a new
-one begun; both are kept.
+On **Windows** and **macOS** there is nothing to prepare. On **Linux**,
+building needs `libudev-dev` and `pkg-config`, plus a udev rule — see below.
 
-**Comparison**
-Select several stored runs and overlay their curves.
-
-**Working the graphs**
-The mouse wheel zooms, dragging pans, the right mouse button frames a region,
-the `−` and `+` buttons zoom step by step. The graph always takes whatever room
-the window leaves it; the divider between graph and cards can be dragged.
-
-The vertical axis spans at least 50 mV. Without that floor the graph stretches
-three millivolts of noise across the full height, turning a quietly running
-discharge into a cliff. Zooming by hand still gets you arbitrarily close.
-
-**Follow** keeps the view positioned so that the newest sample is always
-visible. It switches itself off as soon as you drag or zoom, so the view does
-not jump away under your hands; *reset view* turns it back on.
-
-**Device**
-Model, name, hardware, bootloader and firmware versions, slot count with form
-factor, both serial numbers. Below that a table of **all** raw values per slot,
-including those whose meaning is not established. Hovering over mode and
-chemistry says how certain each reading is.
-
-Renaming the device is here too, with a warning and a confirmation tick,
-because the device restarts immediately afterwards.
-
-The table can be saved as a file or put **on the clipboard** with one click —
-tab-separated, so it pastes straight into a spreadsheet.
-
-**Settings**
-Everything there takes effect at once and is saved; it comes back the same way
-on the next start. The file behind it is readable JSON and may be edited by
-hand — nonsense in it is quietly pulled back to sensible values on load.
-
-- *Measurement*: polling interval with quick presets, record only on change,
-  record currentless slots as well.
-- *Automation*: start the recording **by itself** as soon as current flows
-  anywhere, and **stop by itself** once no current has flowed anywhere for an
-  adjustable time. Together that means: operate the device, and the rest
-  happens on its own — even with nobody sitting at the computer.
-  There is also a lower bound: inserting a cell produces a brief twitch of
-  current before the device really begins its run, which would otherwise leave
-  a result row of under one milliampere-hour. Runs below the bound are not
-  recorded; the log notes that they were discarded. Stopping **by hand** is
-  exempt — whoever presses stop themselves wants to see the result.
-- *Evaluation*: end voltage and any number of further thresholds, added and
-  removed individually.
-- *Files*: write numbers with a **decimal comma**, so that German Excel reads
-  them as numbers and not as text. Choose and open the storage location.
-- *Appearance*: light or dark theme, six accent colours, interface size,
-  rounded corners.
-
-The size of the window is remembered as well, and whether it was maximised.
-Only the size, not the position: a place on a second screen that no longer
-exists at the next start would be a window nobody can see.
-- *Keyboard shortcuts* and *log*.
-
-**Keyboard shortcuts**
-`Space` starts and stops the recording, `1` to `5` switch tabs, `F5`
-reconnects. They apply only while no text field has focus — otherwise no label
-containing a space could be typed.
+> **Read commands only.** Entering the bootloader, writing or verifying
+> firmware and raw commands are deliberately not implemented: a slip there
+> renders the device unusable, and measuring does not need them. Exactly one
+> command is ever written, the rename.
 
 ---
 
-## What it deliberately does *not* do
+<details>
+<summary><b>The interface in detail</b></summary>
 
-Switching into the bootloader, writing or verifying firmware, and raw commands
-are not implemented. A slip there renders the device unusable, and measuring
-and evaluating does not need them. Exactly one command is ever written: the
-rename.
+<br>
 
----
+**Live.** A strip along the top shows the state of every slot and the totals
+across all of them. Each card carries its slot colour as a stripe — the same
+colour used in the graph and in the results table. During a run it shows the
+voltage trace as a thin line and a progress bar: when discharging, the way from
+the starting voltage down to the evaluation threshold; when charging, the
+figure the device reports. Each slot takes a short label (`GG`, `VMP`, `DP`)
+that survives a restart.
 
-## Building
+**Results.** An *Art* (kind) column separates discharge runs from charge runs.
+Voltage rises while charging, so evaluating an end voltage there would make no
+sense; the threshold columns stay empty instead of guessing. Values below the
+range actually measured are shown in violet and marked as extrapolated. One
+slot can hold several runs within a recording: if the device switches from
+discharging to charging, the discharge run is closed and a new one begun —
+both are kept.
 
-Rust from edition 2024 (toolchain 1.85 or newer).
+**Graphs.** The mouse wheel zooms, dragging pans, the right mouse button frames
+a region. The vertical axis spans at least 50 mV; without that floor the graph
+stretches three millivolts of noise across the full height, turning a quietly
+running discharge into a cliff. *Follow* keeps the newest sample in view and
+switches itself off as soon as you drag or zoom.
+
+**Device.** Model, name, all version numbers, slot count with form factor, both
+serial numbers — plus a table of **all** raw values per slot, including those
+whose meaning is not established. Hovering over mode and chemistry says how
+certain each reading is.
+
+**Keyboard shortcuts.** `Space` starts and stops the recording, `1`–`5` switch
+tabs, `F5` reconnects. They apply only while no text field has focus.
+
+</details>
+
+<details>
+<summary><b>Settings</b></summary>
+
+<br>
+
+Everything takes effect at once and is saved. The file behind it is readable
+JSON and may be edited by hand — nonsense in it is quietly pulled back to
+sensible values on load.
+
+| Area | Contents |
+|---|---|
+| *Measurement* | Polling interval, record only on change, include currentless slots |
+| *Automation* | Start and stop by itself; lower bound for very small runs |
+| *Evaluation* | End voltage and any number of further thresholds |
+| *Files* | Decimal comma, choose and open the storage location |
+| *Appearance* | Light or dark theme, six accent colours, interface size, rounded corners |
+
+On the **lower bound**: inserting a cell produces a brief twitch of current
+before the device really begins its run. That would otherwise leave a result
+row of under one milliampere-hour. Runs below the bound are discarded, and the
+log notes that they were. Stopping **by hand** is exempt — whoever presses stop
+themselves wants to see the result.
+
+Window size and maximisation are remembered as well. Only the size, not the
+position: a place on a second screen that no longer exists at the next start
+would be a window nobody can see.
+
+</details>
+
+<details>
+<summary><b>Where the data goes</b></summary>
+
+<br>
+
+| System | Folder |
+|---|---|
+| Windows | `%APPDATA%\isdt-studio\laeufe` |
+| macOS | `~/Library/Application Support/isdt-studio/laeufe` |
+| Linux | `~/.local/share/isdt-studio/laeufe` |
+
+One folder per run, holding three files:
+
+* **`messwerte.csv`** — every recorded sample
+* **`ergebnisse.csv`** — final results per slot, thresholds included
+* **`ergebnisse.json`** — the same, structured, with the explanatory texts
+
+The separator is `;` and the decimal separator normally `.`. The settings can
+switch it to `,` so that German Excel reads the columns as numbers instead of
+text; timestamps are left untouched.
+
+The settings themselves sit one level above in `einstellungen.json`, **beside**
+the `laeufe` folder rather than inside it: choosing a different storage
+location for the measurements should not carry off the labels and the colour
+theme.
+
+Another location can be set with `isdt-studio --runs-dir <path>`.
+
+</details>
+
+<details>
+<summary><b>Linux: udev rule</b></summary>
+
+<br>
 
 ```
-cargo build --release
+sudo apt install libudev-dev pkg-config              # Debian, Ubuntu
+sudo dnf install systemd-devel pkgconf-pkg-config    # Fedora
 ```
 
-The result lands in `target/release/` as `isdt-studio` or `isdt-studio.exe`.
-
-### Windows
-
-Nothing to prepare. HID goes through the system's own `hid.dll`.
-
-### macOS
-
-Nothing to prepare; hidapi talks to IOKit. A charger is not a keyboard or
-pointing device, so macOS asks for no input-monitoring permission for it.
-
-### Linux
-
-Building needs the udev development files:
-
-```
-sudo apt install libudev-dev pkg-config      # Debian, Ubuntu
-sudo dnf install systemd-devel pkgconf-pkg-config   # Fedora
-```
-
-To open the device **without root**, add a udev rule:
+To open the device **without root**:
 
 ```
 sudo tee /etc/udev/rules.d/99-isdt.rules >/dev/null <<'EOF'
@@ -586,57 +536,12 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 Then unplug the device once and plug it back in. Without this rule the program
 reports that the charger cannot be reached.
 
----
+</details>
 
-## Command line
+<details>
+<summary><b>On the polling rate</b></summary>
 
-```
-isdt-studio                      start the interface
-isdt-studio --probe              check the device briefly and exit
-isdt-studio --runs-dir <path>    use a different storage location
-```
-
-`--probe` is the quickest way to see whether the device answers at all (its
-output is in German, like the rest of the program):
-
-```
-Gefundene Geraete: 1
-  28e9:028a  SMART SMART Device
-Verbindungstest: true
-Modell C4EVO  Name C4EVO  HW 1.0.0.4  Bootloader 1.1.0.1  Anwendung 2.0.0.3
-Schaechte: 6
-  Schacht 1: 1.125 V  +0.000 A  Modus 7 (Lagerung)  69 mAh  55 mWh
-  ...
-Letzte Einzelabfrage: 9.98 ms
-```
-
----
-
-## Where the data goes
-
-| System  | Folder |
-|---------|--------|
-| Windows | `%APPDATA%\isdt-studio\laeufe` |
-| macOS   | `~/Library/Application Support/isdt-studio/laeufe` |
-| Linux   | `~/.local/share/isdt-studio/laeufe` |
-
-One folder per run, holding three files:
-
-* **`messwerte.csv`** — every recorded sample
-* **`ergebnisse.csv`** — final results per slot, thresholds included
-* **`ergebnisse.json`** — the same, structured, with the explanatory texts
-
-The separator is `;`. The decimal separator is normally `.`; the settings can
-switch it to `,` so that German Excel reads the columns as numbers instead of
-text. Timestamps are left untouched.
-
-The settings themselves sit one level above in `einstellungen.json`, beside the
-`laeufe` folder rather than inside it: choosing a different storage location
-for the measurements should not carry off the labels and the colour theme.
-
----
-
-## On the polling rate
+<br>
 
 Measured on the C4 EVO:
 
@@ -646,25 +551,25 @@ Measured on the C4 EVO:
 | A sweep across six slots | **60 ms** |
 | Interval between new device values | **about 1 s** |
 
-It follows that polling faster than about once a second yields **no new data**.
-The program therefore polls often (every 200 ms by default) but records a point
-only when the value has actually changed. That gives
-
-* the moment of each new device value to within one polling period,
-* no duplicates in the file,
-* integration over the real measurement intervals.
+So polling faster than about once a second yields **no new data**. The program
+polls often all the same (every 200 ms by default) but records a point only
+when the value has changed. That gives the moment of each new device value to
+within one polling period, no duplicates in the file, and integration over the
+real measurement intervals.
 
 The timing error **does not accumulate**: the errors of neighbouring intervals
 cancel each other out, leaving at most one polling period at the start and at
-the end of the run. At 200 ms over a six-hour run that is 0.002 %.
+the end. At 200 ms over six hours that is 0.002 %.
 
----
+</details>
 
-## Quirks of the C4 EVO
+<details>
+<summary><b>Quirks of the C4 EVO — all measured on the device</b></summary>
 
-Everything here was measured on the device, not taken from documentation.
+<br>
 
-**The mode table sits one above isdttool's.**
+### The mode table sits one above isdttool's
+
 What it calls 3, 4, 5, 6 — charging, charged, discharging, discharged — the
 C4 EVO reports as 4, 5, 6, 7. All four were observed on the device:
 
@@ -677,19 +582,16 @@ C4 EVO reports as 4, 5, 6, 7. All four were observed on the device:
 
 Anyone adopting isdttool's naming reads a **running** run as finished — exactly
 the wrong way round. The program therefore recognises a run **from the current
-flow**, not from the mode ID. The sign separates them cleanly: discharging is
-negative, charging positive.
+flow**: discharging is negative, charging positive.
 
-**The device's counters run differently from the program's — in two ways.**
+### The device's counters run differently — in two ways
 
-*A different zero point.* The capacity and energy the device reports count from
-the moment *the device* began the run. The recording starts later, so the
-figures there are larger. In a run on 16 December 2026 this head start came to
-89 minutes and 259 mAh.
+**A different zero point.** The device's capacity and energy count from the
+moment *the device* began the run. The recording starts later. In a run on
+16 December 2026 this head start came to 89 minutes and 259 mAh.
 
-*A fixed factor.* Over that same run — 4.5 hours, 23,453 samples — the device
-counted 783 mAh, while integrating **its own reported currents** gave
-860.2 mAh. This repeats:
+**A fixed factor.** Over that same run — 4.5 hours, 23,453 samples — the device
+counted 783 mAh, while integrating *its own reported currents* gave 860.2 mAh:
 
 | Run | own | device | ratio |
 |---|---|---|---|
@@ -700,41 +602,36 @@ counted 783 mAh, while integrating **its own reported currents** gave
 It is a **factor, not an offset**. That could be separated because the device
 reduces the current towards the end: as it falls from 193 to 122 mA, the ratio
 stays between 0.907 and 0.917 while the difference moves from 18 to 11 mA. A
-fixed current offset would have to look exactly the other way round.
+fixed current offset would look exactly the other way round. A pause in the
+load is ruled out as well: in 8,739 samples not a single zero current, no
+voltage recovery, and the timing matches to the second.
 
-A pause in the load is ruled out as an explanation: in 8,739 samples there is
-not a single zero current and no voltage recovery. The timing matches to the
-second.
-
-**Cross-checked against the display — the deviation lies in the device.**
-On 18 December 2026, voltage and current were read directly off the display and
-compared with what arrives over USB:
+### Cross-checked against the display — the deviation lies in the device
 
 | | Display | Software |
 |---|---|---|
 | Slot 1 | 1.29 V · −0.39 A | 1.291 V · −0.392 A |
 | Slot 4 | 1.44 V · −0.29 A | 1.463 V · −0.291 A |
 
-Both are therefore decoded correctly, at twice the current as well. That
-settles it: the device counts less than its own reported current warrants. For
-comparing cells against one another, a fixed factor changes nothing about the
-ranking in any case.
+Both are decoded correctly, at twice the current as well. That settles it: the
+device counts less than its own reported current warrants. For comparing cells
+against one another, a fixed factor changes nothing about the ranking.
 
-*The voltage measurement has been checked externally.* On 18 December 2026,
-four cells were placed in turn into all four slots and cross-measured with a
-multimeter before and after — 16 measurements. Mean deviation per slot:
-−2.1 / −1.1 / −0.6 / +0.9 mV at around 1.45 V, so at most **0.14 %**. The
-pattern is the same for all four cells, so the per-slot offsets are
-reproducible and not noise.
+**The voltage measurement has been checked externally.** Four cells placed in
+turn into all four slots, each cross-measured with a multimeter before and
+after — 16 measurements. Mean deviation per slot: −2.1 / −1.1 / −0.6 / +0.9 mV
+at around 1.45 V, so at most **0.14 %**. The pattern is the same for all four
+cells, so the per-slot offsets are reproducible and not noise. That all but
+rules out a shifted internal reference as the explanation for the nine-percent
+factor — the voltage would have to shift with it. What remains is the current
+path over its own shunt, which could only be checked with a measurement in
+series.
 
-That all but rules out one explanation for the nine-percent factor: if the
-device's internal reference were shifted, the voltage would shift with it. It
-does not. What remains is the current path, which runs over a shunt of its own
-and could only be checked with a measurement in series.
+### Why the energy is off by a different amount
 
-*Why the energy is off by a different amount.* The device computes the energy
-from the voltage **at the load**, that is, after the drop across the internal
-resistance. Best evidenced by a run of 2:27:39 with 17,938 samples:
+The device computes the energy from the voltage **at the load**, that is, after
+the drop across the internal resistance. Evidenced by a run of 2:27:39 with
+17,938 samples:
 
 | | own | device | ratio |
 |---|---|---|---|
@@ -747,69 +644,61 @@ within 0.65 percentage points. So **one single** mechanism explains both
 counters: the same factor of around 0.91, and the energy measured at the load
 rather than at the cell on top of that.
 
-The program deliberately shows the energy **the cell delivers**, not the energy
-arriving at the load — when comparing cells, what matters is what is in the
-cell, not how much of it is lost in this charger's internal resistance.
+The program deliberately shows the energy **the cell delivers** — when
+comparing cells, what matters is what is in the cell, not how much of it is
+lost in this charger's internal resistance.
 
-*An aside on the protocol.* The field `power_raw` (bytes 14–15 of the metrics
-reply) is exactly this net power and **not** `U·I`: the formula
-`(U − |I|·R)·I` matches 165 of 167 samples to within 5 %. Occasionally the
-field reports 0 while current is flowing; those outliers belong filtered out.
-It appears as the column `dev_leistung_roh` in the sample file.
+**An aside on the protocol.** The field `power_raw` (bytes 14–15 of the metrics
+reply) is exactly this net power and **not** `U·I`: the formula `(U − |I|·R)·I`
+matches 165 of 167 samples to within 5 %. Occasionally the field reports 0
+while current is flowing; those outliers belong filtered out. It appears as the
+column `dev_leistung_roh` in the sample file.
 
-The results table always computes for itself; the device's counters stand
-beside it so that the difference stays visible.
+### No hard cut at the end voltage, but a tail
 
-**No hard cut at the end voltage, but a tail.**
 With 0.90 V set, the device holds the cell at that voltage and reduces the
-current instead. In a complete run on 16 December 2026, 0.90 V was first
-reached at 841.9 mAh; the device then carried on for another 505 seconds at a
-constant 0.900 V while the current fell from 0.155 to 0.096 A, arriving at
-860.2 mAh — a good two percent of tail.
+current instead. In one complete run, 0.90 V was first reached at 841.9 mAh;
+the device then carried on for another 505 seconds at a constant 0.900 V while
+the current fell from 0.155 to 0.096 A, arriving at 860.2 mAh — a good two
+percent of tail.
 
-Those are two different numbers, and both are in the table: the threshold
-column `mAh 0,90 V` counts up to the **first time** the threshold is reached,
-answering "what would a pure constant-current test have given"; the column
-`mAh` states the amount **actually drawn**, tail included. A threshold column
-may therefore be smaller than the `mAh` column, even when the end voltage
-matches the threshold exactly. This remainder is part of the measurement. That
-is why **no voltage** ends a run, only the device switching over. The end
-voltage in the settings is purely an evaluation threshold.
+Both numbers are in the table: the threshold column `mAh 0,90 V` counts up to
+the **first time** the threshold is reached, answering "what would a pure
+constant-current test have given"; the column `mAh` states the amount
+**actually drawn**, tail included. A threshold column may therefore be smaller
+than `mAh`, even when the end voltage matches the threshold exactly.
 
-A finished slot stays locked until the current has truly died away — otherwise
-the decaying residual current would count as a new run and the captured result
-would be overwritten with 0 mAh.
+This remainder is part of the measurement. That is why **no voltage** ends a
+run, only the device switching over; the end voltage in the settings is purely
+an evaluation threshold. A finished slot stays locked until the current has
+truly died away — otherwise the decaying residual current would count as a new
+run and the result would be overwritten with 0 mAh. Conversely a run counts as
+finished only after **four seconds** without current, so that a brief pause
+does not produce two fragments.
 
-Conversely, a run counts as finished only once **four seconds** have passed
-without current. If the device pauses briefly in between, it stays one run
-instead of two fragments. Nothing is integrated during that wait, so it changes
-nothing about the measurement.
+### Smaller findings
 
-**Slots 5 and 6 do not take AAA or AA**, only large round cells from 16650 to
-26700. For an empty slot the device nevertheless reports "automatic AAA" — a
-default value, not a measurement. The interface shows the actual form factor
-instead.
+* **Slots 5 and 6 do not take AAA or AA**, only large round cells from 16650 to
+  26700. For an empty slot the device nevertheless reports "automatic AAA" — a
+  default value, not a measurement.
+* **The resistance field is in mΩ**, checked against the display. isdttool
+  labels it "ohms", a mistake carried over from older models. Values on nearly
+  empty AAA alkalines lie between 457 and 827 mΩ. The display rounds up, the
+  transmitted value down — a difference of 1 is normal.
+* **Chemistry ID 4** is used by the C4 EVO and is missing from isdttool's
+  table.
+* **Slots that do not exist** are answered with nonsense (202,649 mAh, for
+  instance). The slot count is therefore determined by a plausibility check.
+* **Serial number and sensor values** (0xC8 and 0xF8) are not answered by the
+  C4 EVO. That is not a fault, and the program says as much. The serial number
+  is in the USB descriptor.
 
-**The resistance field is in mΩ.**
-Checked against the device display — the figure shown matches the one on the
-device. isdttool labels the field "ohms", which is a mistake; its table comes
-from older models. Values measured on nearly empty AAA alkalines lie between
-457 and 827 mΩ. The display rounds up, the transmitted value down — a
-difference of 1 is normal.
+</details>
 
-**Chemistry ID 4** is used by the C4 EVO and is missing from isdttool's table.
+<details>
+<summary><b>Layout of the source</b></summary>
 
-**Slots that do not exist** are answered with nonsense (202,649 mAh, for
-instance). The slot count is therefore determined by a plausibility check, with
-the usual number for the model as a fallback.
-
-**Serial number and sensor values** (commands 0xC8 and 0xF8) are not answered
-by the C4 EVO. That is not a fault, and the program says as much. The serial
-number is in the USB descriptor, though.
-
----
-
-## Layout
+<br>
 
 | File | Contents |
 |---|---|
@@ -831,7 +720,4 @@ the integration including the lock against residual current, the complete life
 cycle of a recording, and the catching of nonsense in the settings file — down
 to a window size nobody could grab any more.
 
----
-
-Die Oberfläche und alle Ausgaben des Programms sind auf Deutsch.
-The interface and all program output are in German.
+</details>
