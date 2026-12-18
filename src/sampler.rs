@@ -1,0 +1,1351 @@
+//! Abfrage im Hintergrund, Integration und Fertig-Erkennung.
+//!
+//! # Warum nicht so schnell wie moeglich abfragen?
+//!
+//! Am C4 EVO gemessen: eine einzelne Schachtabfrage dauert 10 ms, ein
+//! Durchlauf ueber alle sechs Schaechte 60 ms. Das Geraet aktualisiert
+//! seine Messwerte aber nur etwa **alle 989 ms**. Wer zehnmal pro Sekunde
+//! fragt, bekommt denselben Wert zehnmal.
+//!
+//! Deshalb wird haeufig abgefragt, aber ein Messpunkt nur dann
+//! aufgezeichnet, wenn sich der Wert tatsaechlich geaendert hat
+//! ([`Metrics::signature`]). Das bringt:
+//!
+//! * den Zeitpunkt jedes neuen Geraetewerts auf eine Abfrageperiode genau,
+//! * keine Dubletten in der Datei,
+//! * eine Integration ueber die echten Messintervalle.
+//!
+//! Der Integrationsfehler haeuft sich dabei **nicht** auf: die Fehler
+//! benachbarter Intervalle heben sich gegenseitig auf, uebrig bleibt
+//! hoechstens eine Abfrageperiode am Anfang und am Ende des Laufs.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use chrono::Local;
+
+use crate::analysis::{evaluate_all, Sample};
+use crate::device::{channels_for_model, Charger};
+use crate::export::{RunReport, RunWriter, SlotResult};
+use crate::model::{DeviceInfo, Metrics};
+
+/// Voreingestellte Dauer eines Abfragedurchlaufs.
+pub const DEFAULT_SWEEP: Duration = Duration::from_millis(200);
+/// Kuerzeste erlaubte Dauer -- darunter wird der USB-Bus nur belastet.
+pub const MIN_SWEEP: Duration = Duration::from_millis(50);
+/// Laengste erlaubte Dauer.
+pub const MAX_SWEEP: Duration = Duration::from_millis(5000);
+
+/// Wie lange kein Strom fliessen muss, bevor ein Durchgang als beendet
+/// gilt.
+///
+/// Nicht null, weil das Geraet zwischendurch kurz aussetzen kann -- etwa
+/// beim Wechsel einer Phase oder waehrend es den Innenwiderstand misst.
+/// Beim ersten stromlosen Messwert abzuschliessen wuerde einen einzigen
+/// Lauf in mehrere Bruchstuecke zerlegen. Waehrend der Wartezeit wird
+/// nichts integriert, der Messwert bleibt davon also unberuehrt.
+const FINISH_AFTER: Duration = Duration::from_secs(4);
+
+/// Zustand eines Schachts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Kein Strom, kein Lauf.
+    Idle,
+    /// Strom fliesst, es wird aufsummiert.
+    Running,
+    /// Ergebnis festgehalten.
+    Done,
+}
+
+/// Ein Punkt der Anzeigekurve.
+#[derive(Debug, Clone, Copy)]
+pub struct CurvePoint {
+    pub t_s: f64,
+    pub u_v: f64,
+    pub i_a: f64,
+    pub mah: f64,
+    pub mwh: f64,
+}
+
+/// Laufender Zustand eines Schachts.
+#[derive(Debug, Clone)]
+pub struct SlotState {
+    pub slot: u8,
+    pub label: String,
+    pub phase: Phase,
+    /// Erst wenn `true`, darf ein neuer Lauf beginnen.
+    ///
+    /// Der C4 EVO schaltet an der Endspannung nicht ab, sondern senkt den
+    /// Strom und laesst ihn weiterfliessen. Ohne diese Sperre wuerde der
+    /// Reststrom als neuer Lauf gewertet und das festgehaltene Ergebnis
+    /// ueberschrieben.
+    pub armed: bool,
+    pub latest: Option<Metrics>,
+    pub samples: Vec<Sample>,
+    pub curve: Vec<CurvePoint>,
+    pub mah: f64,
+    pub mwh: f64,
+    pub u_start_v: f64,
+    pub u_start_load_v: f64,
+    pub last_idle_voltage: f64,
+    pub dev_capacity_mah: i32,
+    pub dev_energy_mwh: i16,
+    /// Alle abgeschlossenen Durchgaenge dieses Schachts, aelteste zuerst.
+    ///
+    /// Eine Liste und kein einzelner Wert, weil ein Schacht waehrend einer
+    /// Aufzeichnung mehrere Durchgaenge haben kann -- etwa wenn das Geraet
+    /// nach dem Entladen von selbst aufs Laden umschaltet.
+    pub results: Vec<SlotResult>,
+    /// Wie oft sich der Messwert geaendert hat.
+    pub updates: u64,
+    /// Ob der laufende Durchgang eine Entladung ist.
+    pub discharging: bool,
+
+    t0: Option<Instant>,
+    /// Seit wann kein Strom mehr fliesst; `None`, solange welcher fliesst.
+    inactive_since: Option<Instant>,
+    last_change: Option<Instant>,
+    last_signature: Option<(u8, i32, i32, u32, i32)>,
+}
+
+impl SlotState {
+    fn new(slot: u8) -> Self {
+        Self {
+            slot,
+            label: String::new(),
+            phase: Phase::Idle,
+            armed: true,
+            latest: None,
+            samples: Vec::new(),
+            curve: Vec::new(),
+            mah: 0.0,
+            mwh: 0.0,
+            u_start_v: 0.0,
+            u_start_load_v: 0.0,
+            last_idle_voltage: 0.0,
+            dev_capacity_mah: 0,
+            dev_energy_mwh: 0,
+            results: Vec::new(),
+            updates: 0,
+            discharging: false,
+            t0: None,
+            inactive_since: None,
+            last_change: None,
+            last_signature: None,
+        }
+    }
+
+    /// Setzt alles zurueck, behaelt aber das Kuerzel.
+    fn reset(&mut self) {
+        let label = std::mem::take(&mut self.label);
+        *self = Self::new(self.slot);
+        self.label = label;
+    }
+
+    pub fn runtime_s(&self) -> f64 {
+        self.samples.last().map(|s| s.t_s).unwrap_or(0.0)
+    }
+
+    fn begin(&mut self, m: &Metrics, now: Instant) {
+        self.phase = Phase::Running;
+        self.samples.clear();
+        self.curve.clear();
+        self.mah = 0.0;
+        self.mwh = 0.0;
+        self.t0 = Some(now);
+        self.inactive_since = None;
+        self.discharging = m.is_discharging();
+        self.u_start_v = if self.last_idle_voltage > 0.0 {
+            self.last_idle_voltage
+        } else {
+            m.voltage_v
+        };
+        self.u_start_load_v = m.voltage_v;
+        self.dev_capacity_mah = 0;
+        self.dev_energy_mwh = 0;
+    }
+
+    fn integrate(&mut self, m: &Metrics, now: Instant) {
+        let t_rel = match self.t0 {
+            Some(t0) => now.duration_since(t0).as_secs_f64(),
+            None => 0.0,
+        };
+        let new = Sample {
+            t_s: t_rel,
+            u_v: m.voltage_v,
+            i_a: m.current_abs_a(),
+        };
+
+        if let Some(prev) = self.samples.last() {
+            let dt_h = (new.t_s - prev.t_s) / 3600.0;
+            if dt_h > 0.0 {
+                let i_avg_ma = (prev.i_a + new.i_a) / 2.0 * 1000.0;
+                let p_avg_mw = (prev.u_v * prev.i_a + new.u_v * new.i_a) / 2.0 * 1000.0;
+                self.mah += i_avg_ma * dt_h;
+                self.mwh += p_avg_mw * dt_h;
+            }
+        }
+
+        self.samples.push(new);
+        self.curve.push(CurvePoint {
+            t_s: new.t_s,
+            u_v: new.u_v,
+            i_a: new.i_a,
+            mah: self.mah,
+            mwh: self.mwh,
+        });
+
+        if m.capacity_raw != 0 {
+            self.dev_capacity_mah = m.capacity_raw;
+        }
+        if m.energy_mwh != 0 {
+            self.dev_energy_mwh = m.energy_mwh;
+        }
+    }
+
+    /// Schliesst den Durchgang ab. Gibt zurueck, ob ein Ergebnis
+    /// entstanden ist -- unterhalb von `min_mah` entsteht keines.
+    fn finish(&mut self, reason: String, cutoffs: &[f64], min_mah: f64) -> bool {
+        self.phase = Phase::Done;
+        self.armed = false;
+        if self.mah < min_mah {
+            return false;
+        }
+        let m = self.latest.as_ref();
+        self.results.push(SlotResult {
+            slot: self.slot,
+            label: self.label.clone(),
+            discharging: self.discharging,
+            u_start_v: self.u_start_v,
+            u_start_load_v: self.u_start_load_v,
+            u_end_v: self.samples.last().map(|s| s.u_v).unwrap_or(0.0),
+            mah: self.mah,
+            mwh: self.mwh,
+            runtime_s: self.runtime_s(),
+            samples: self.samples.len(),
+            finished_at: Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+            finish_reason: reason,
+            chemistry: m.map(|m| m.chemistry_text().0.to_string()).unwrap_or_default(),
+            size: m.map(|m| m.size_text().0.to_string()).unwrap_or_default(),
+            dev_capacity_mah: self.dev_capacity_mah,
+            dev_energy_mwh: self.dev_energy_mwh,
+            resistance_mohm: m.map(|m| m.resistance_mohm).unwrap_or(0),
+            cutoffs: evaluate_all(&self.samples, cutoffs),
+        });
+        true
+    }
+
+    /// Das zuletzt abgeschlossene Ergebnis, falls es eines gibt.
+    pub fn last_result(&self) -> Option<&SlotResult> {
+        self.results.last()
+    }
+}
+
+/// Zahlen zur Abfrage selbst.
+#[derive(Debug, Clone, Default)]
+pub struct Stats {
+    pub sweeps: u64,
+    /// Dauer eines vollen Durchlaufs, gleitender Mittelwert in ms.
+    pub sweep_ms: f64,
+    /// Dauer einer einzelnen Schachtabfrage, in ms.
+    pub roundtrip_ms: f64,
+    /// Gemessener Abstand zwischen zwei neuen Geraetewerten, in ms.
+    pub device_update_ms: f64,
+    /// Wie viele Messpunkte insgesamt aufgezeichnet wurden.
+    pub samples_recorded: u64,
+    /// Wie viele Abfragen denselben Wert zurueckgaben.
+    pub duplicate_polls: u64,
+}
+
+/// Angaben zum laufenden Mitschnitt.
+#[derive(Debug, Clone)]
+pub struct RunInfo {
+    pub id: String,
+    pub note: String,
+    pub started: String,
+    pub rows: u64,
+}
+
+/// Der gesamte Zustand, den die Oberflaeche liest.
+pub struct AppState {
+    pub connected: bool,
+    pub error: Option<String>,
+    pub info: DeviceInfo,
+    pub serial: Option<String>,
+    /// Seriennummer aus der USB-Beschreibung.
+    pub usb_serial: String,
+    pub sensors: Option<Vec<u8>>,
+    pub channels: u8,
+    pub slots: Vec<SlotState>,
+    pub run: Option<RunInfo>,
+    pub stats: Stats,
+    pub log: VecDeque<String>,
+    /// Zaehlt jede Protokollzeile mit.
+    ///
+    /// Die Liste selbst ist gedeckelt, ihre Laenge waechst also irgendwann
+    /// nicht mehr. Die Oberflaeche erkennt an dieser Zahl trotzdem, dass
+    /// etwas Neues dazugekommen ist, und kann es einblenden.
+    pub log_seq: u64,
+    pub cutoff_v: f64,
+    pub cutoffs: Vec<f64>,
+    /// Durchgaenge darunter werden nicht festgehalten; siehe Config.
+    pub min_run_mah: f64,
+    pub sweep: Duration,
+    pub runs_dir: PathBuf,
+    /// Nur Messpunkte aufzeichnen, die sich geaendert haben.
+    pub only_on_change: bool,
+    /// Auch Schaechte ohne Stromfluss in die Datei schreiben.
+    ///
+    /// Aus gutem Grund voreingestellt aus: eine ruhende Zelle zappelt um
+    /// ein paar Millivolt, und jedes Zappeln waere eine Zeile. Ueber
+    /// Stunden sind das Zehntausende Zeilen ohne Aussage. Die Ruhespannung
+    /// vor dem Lauf wird davon unabhaengig gemerkt.
+    pub record_idle: bool,
+    /// Aufzeichnung selbsttaetig starten, sobald irgendwo Strom fliesst.
+    pub auto_start: bool,
+    /// Selbsttaetig beenden nach so vielen stromlosen Minuten; 0 ist aus.
+    pub auto_stop_min: u64,
+    /// Zahlen in den Dateien mit Komma statt Punkt.
+    pub decimal_comma: bool,
+}
+
+impl AppState {
+    fn new(runs_dir: PathBuf) -> Self {
+        Self {
+            connected: false,
+            error: None,
+            info: DeviceInfo::default(),
+            serial: None,
+            usb_serial: String::new(),
+            sensors: None,
+            channels: 6,
+            slots: (0..6).map(SlotState::new).collect(),
+            run: None,
+            stats: Stats::default(),
+            log: VecDeque::new(),
+            log_seq: 0,
+            cutoff_v: 0.90,
+            cutoffs: vec![1.00, 0.90, 0.80],
+            min_run_mah: 1.0,
+            sweep: DEFAULT_SWEEP,
+            runs_dir,
+            only_on_change: true,
+            record_idle: false,
+            auto_start: false,
+            auto_stop_min: 5,
+            decimal_comma: false,
+        }
+    }
+
+    /// Die Schwellen, gegen die ausgewertet wird: die Liste plus die
+    /// eingestellte Endspannung, absteigend und ohne Dubletten.
+    pub fn effective_cutoffs(&self) -> Vec<f64> {
+        let mut out = self.cutoffs.clone();
+        if !out.iter().any(|c| (c - self.cutoff_v).abs() < 0.001) {
+            out.push(self.cutoff_v);
+        }
+        out.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        out
+    }
+
+    fn log(&mut self, text: impl Into<String>) {
+        let line = format!("{}  {}", Local::now().format("%H:%M:%S"), text.into());
+        self.log_seq += 1;
+        self.log.push_back(line);
+        while self.log.len() > 500 {
+            self.log.pop_front();
+        }
+    }
+}
+
+/// Befehle von der Oberflaeche an den Sampler.
+pub enum Command {
+    StartRun { note: String },
+    StopRun,
+    SetLabel { slot: u8, label: String },
+    SetSweep(Duration),
+    SetCutoff(f64),
+    SetOnlyOnChange(bool),
+    SetRecordIdle(bool),
+    SetCutoffs(Vec<f64>),
+    SetAutoStart(bool),
+    SetAutoStop(u64),
+    SetDecimalComma(bool),
+    SetMinRun(f64),
+    /// Anderer Speicherort; gilt ab dem naechsten Lauf.
+    SetRunsDir(PathBuf),
+    ResetSlot(u8),
+    Reconnect,
+    /// Benennt das Geraet um. Es startet danach sofort neu.
+    Rename(String),
+    Shutdown,
+}
+
+/// Der Hintergrund-Sampler.
+pub struct Sampler {
+    pub state: Arc<Mutex<AppState>>,
+    tx: Sender<Command>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Sampler {
+    /// Startet den Hintergrund-Thread.
+    pub fn start(runs_dir: PathBuf) -> Self {
+        let state = Arc::new(Mutex::new(AppState::new(runs_dir)));
+        let (tx, rx) = mpsc::channel();
+        let worker_state = Arc::clone(&state);
+        let handle = thread::Builder::new()
+            .name("isdt-sampler".into())
+            .spawn(move || run_loop(worker_state, rx))
+            .expect("Sampler-Thread liess sich nicht starten");
+        Self {
+            state,
+            tx,
+            handle: Some(handle),
+        }
+    }
+
+    pub fn send(&self, cmd: Command) {
+        let _ = self.tx.send(cmd);
+    }
+}
+
+impl Drop for Sampler {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Command::Shutdown);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+/// Gleitender Mittelwert.
+fn smooth(old: f64, new: f64) -> f64 {
+    if old <= 0.0 {
+        new
+    } else {
+        old * 0.9 + new * 0.1
+    }
+}
+
+fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
+    let mut charger: Option<Charger> = None;
+    let mut writer: Option<RunWriter> = None;
+    // Seit wann nirgends mehr Strom fliesst; fuer das automatische Ende.
+    let mut idle_since: Option<Instant> = None;
+
+    loop {
+        // -- Befehle abarbeiten --
+        loop {
+            match rx.try_recv() {
+                Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => {
+                    if let Some(mut w) = writer.take() {
+                        let _ = w.flush();
+                    }
+                    return;
+                }
+                Ok(cmd) => handle_command(cmd, &state, &mut charger, &mut writer),
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+
+        // -- Verbindung sicherstellen --
+        if charger.is_none() {
+            match Charger::open_first() {
+                Ok(mut c) => {
+                    let label = c.label.clone();
+                    let usb_serial = c.usb_serial.clone();
+                    let info = c.device_info().unwrap_or_default();
+                    let serial = c.serial_number().ok().flatten();
+                    let sensors = c.sensors().ok().flatten();
+                    let channels = if info.model.is_empty() {
+                        channels_for_model("")
+                    } else {
+                        c.detect_channel_count(&info.model, 16)
+                    };
+                    let mut st = state.lock().unwrap();
+                    st.connected = true;
+                    st.error = None;
+                    st.log(format!(
+                        "Verbunden mit {} als {} ({} Schächte, FW {})",
+                        label,
+                        if info.model.is_empty() {
+                            "Ladegerät"
+                        } else {
+                            &info.model
+                        },
+                        channels,
+                        info.app_version
+                    ));
+                    st.info = info;
+                    st.serial = serial;
+                    st.usb_serial = usb_serial;
+                    st.sensors = sensors;
+                    if st.channels != channels {
+                        st.channels = channels;
+                        st.slots = (0..channels).map(SlotState::new).collect();
+                    }
+                    drop(st);
+                    charger = Some(c);
+                }
+                Err(e) => {
+                    let mut st = state.lock().unwrap();
+                    if st.connected || st.error.is_none() {
+                        st.log(format!("Nicht verbunden: {e}"));
+                    }
+                    st.connected = false;
+                    st.error = Some(e.to_string());
+                    drop(st);
+                    thread::sleep(Duration::from_millis(1500));
+                    continue;
+                }
+            }
+        }
+
+        // -- Ein Durchlauf ueber alle Schaechte --
+        let sweep_started = Instant::now();
+        let (channels, sweep, cutoffs, only_on_change, record_idle, min_run_mah) = {
+            let st = state.lock().unwrap();
+            (
+                st.channels,
+                st.sweep,
+                st.effective_cutoffs(),
+                st.only_on_change,
+                st.record_idle,
+                st.min_run_mah,
+            )
+        };
+
+        let mut failed = None;
+        let mut readings: Vec<(u8, Metrics, Instant)> = Vec::with_capacity(channels as usize);
+
+        if let Some(c) = charger.as_mut() {
+            for ch in 0..channels {
+                match c.metrics(ch) {
+                    Ok(Some(m)) => readings.push((ch, m, Instant::now())),
+                    Ok(None) => {}
+                    Err(e) => {
+                        failed = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some(err) = failed {
+            charger = None;
+            let mut st = state.lock().unwrap();
+            st.connected = false;
+            st.error = Some(err.clone());
+            st.log(format!("Verbindung verloren: {err}"));
+            drop(st);
+            thread::sleep(Duration::from_millis(1000));
+            continue;
+        }
+
+        let roundtrip = charger
+            .as_ref()
+            .map(|c| c.last_roundtrip.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0);
+
+        // -- Automatik, bevor die Messwerte verrechnet werden --
+        //
+        // Hier und nicht danach: der Start setzt die Schaechte zurueck,
+        // und ein gerade begonnener Durchgang soll nicht im selben
+        // Atemzug wieder verworfen werden.
+        {
+            let any_active = readings.iter().any(|(_, m, _)| m.is_active());
+            let (auto_start, auto_stop_min, running) = {
+                let st = state.lock().unwrap();
+                (st.auto_start, st.auto_stop_min, st.run.is_some())
+            };
+
+            if any_active {
+                idle_since = None;
+                if auto_start && !running {
+                    start_run(&state, &mut writer, String::new(), true);
+                }
+            } else if running && auto_stop_min > 0 {
+                let since = *idle_since.get_or_insert(Instant::now());
+                if since.elapsed() >= Duration::from_secs(auto_stop_min * 60) {
+                    stop_run(&state, &mut writer, true);
+                    idle_since = None;
+                }
+            }
+        }
+
+        process_readings(
+            &state,
+            &mut writer,
+            readings,
+            &cutoffs,
+            only_on_change,
+            record_idle,
+            min_run_mah,
+        );
+
+        {
+            let mut st = state.lock().unwrap();
+            st.stats.sweeps += 1;
+            st.stats.sweep_ms = smooth(
+                st.stats.sweep_ms,
+                sweep_started.elapsed().as_secs_f64() * 1000.0,
+            );
+            st.stats.roundtrip_ms = smooth(st.stats.roundtrip_ms, roundtrip);
+            if let (Some(run), Some(w)) = (st.run.as_mut(), writer.as_ref()) {
+                run.rows = w.rows;
+            }
+        }
+
+        // -- Takt halten --
+        let spent = sweep_started.elapsed();
+        if spent < sweep {
+            thread::sleep(sweep - spent);
+        }
+    }
+}
+
+fn process_readings(
+    state: &Arc<Mutex<AppState>>,
+    writer: &mut Option<RunWriter>,
+    readings: Vec<(u8, Metrics, Instant)>,
+    cutoffs: &[f64],
+    only_on_change: bool,
+    record_idle: bool,
+    min_run_mah: f64,
+) {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut messages: Vec<String> = Vec::new();
+    let mut results_changed = false;
+    // Abstaende zwischen zwei neuen Geraetewerten. Werden erst nach der
+    // Schleife verrechnet, weil dort `st.slots` ausgeliehen ist.
+    let mut update_gaps: Vec<f64> = Vec::new();
+    let mut duplicates: u64 = 0;
+
+    {
+        let mut st = state.lock().unwrap();
+        let run_id = st.run.as_ref().map(|r| r.id.clone());
+
+        for (ch, m, at) in readings {
+            let Some(slot) = st.slots.iter_mut().find(|s| s.slot == ch) else {
+                continue;
+            };
+
+            let sig = m.signature();
+            let changed = slot.last_signature != Some(sig);
+            slot.last_signature = Some(sig);
+            slot.latest = Some(m.clone());
+
+            if !changed {
+                duplicates += 1;
+                if only_on_change {
+                    // Derselbe Messwert wie zuvor: nichts aufzeichnen, aber
+                    // `latest` ist oben schon aktualisiert, damit die
+                    // Anzeige lebendig bleibt.
+                    continue;
+                }
+            } else {
+                slot.updates += 1;
+                if let Some(prev) = slot.last_change {
+                    let gap = at.duration_since(prev).as_secs_f64() * 1000.0;
+                    // Nur plausible Abstaende verrechnen; Ausreisser beim
+                    // Starten oder nach einem Verbindungsabriss verfaelschen
+                    // den Mittelwert sonst.
+                    if (100.0..5000.0).contains(&gap) {
+                        update_gaps.push(gap);
+                    }
+                }
+                slot.last_change = Some(at);
+            }
+
+            if m.is_active() {
+                // Ein Durchgang endet nicht bei einer Spannung, sondern wenn
+                // das Geraet selbst umschaltet. Der C4 EVO haelt an der
+                // eingestellten Endspannung noch eine Weile Strom; wer bei
+                // der Spannung abbricht, verschenkt diesen Rest. Die
+                // Endspannung ist deshalb nur noch eine Auswerteschwelle.
+                //
+                // Diese Sperre verhindert, dass der abklingende Reststrom
+                // nach dem Umschalten als neuer Durchgang gilt.
+                if slot.phase == Phase::Done && !slot.armed {
+                    continue;
+                }
+
+                // Wechselt die Richtung mitten im Durchgang -- etwa vom
+                // Entladen aufs Laden --, ist der alte Durchgang zu Ende und
+                // ein neuer faengt an. Beide bleiben erhalten.
+                if slot.phase == Phase::Running && slot.discharging != m.is_discharging() {
+                    let auf = if m.is_discharging() {
+                        "Entladen"
+                    } else {
+                        "Laden"
+                    };
+                    let gezaehlt =
+                        slot.finish(format!("Gerät schaltete auf {auf} um"), cutoffs, min_run_mah);
+                    messages.push(if gezaehlt {
+                        format!(
+                            "Schacht {} fertig: {:.0} mAh / {:.0} mWh — Gerät schaltete auf {auf} um",
+                            ch + 1,
+                            slot.mah,
+                            slot.mwh
+                        )
+                    } else {
+                        format!(
+                            "Schacht {} verworfen: nur {:.1} mAh, das war das Einlegen",
+                            ch + 1,
+                            slot.mah
+                        )
+                    });
+                    results_changed |= gezaehlt;
+                    // Der Wechsel ist selbst der Startschuss fuer den naechsten.
+                    slot.armed = true;
+                }
+
+                slot.inactive_since = None;
+
+                if slot.phase != Phase::Running {
+                    slot.begin(&m, at);
+                    messages.push(format!(
+                        "Schacht {} {}",
+                        ch + 1,
+                        if m.is_discharging() {
+                            "entlädt"
+                        } else {
+                            "lädt"
+                        }
+                    ));
+                }
+                slot.integrate(&m, at);
+            } else {
+                if slot.phase == Phase::Running {
+                    // Kurze Aussetzer sind kein Ende. Erst wenn der Strom
+                    // eine Weile wegbleibt, ist der Durchgang vorbei.
+                    let since = *slot.inactive_since.get_or_insert(at);
+                    if at.duration_since(since) >= FINISH_AFTER {
+                        let (mode, _) = m.mode_text();
+                        let gezaehlt = slot.finish(
+                            format!(
+                                "Gerät beendete den Durchgang (Modus {}: {})",
+                                m.mode_id, mode
+                            ),
+                            cutoffs,
+                            min_run_mah,
+                        );
+                        messages.push(if gezaehlt {
+                            format!(
+                                "Schacht {} fertig: {:.0} mAh / {:.0} mWh",
+                                ch + 1,
+                                slot.mah,
+                                slot.mwh
+                            )
+                        } else {
+                            format!(
+                                "Schacht {} verworfen: nur {:.1} mAh, das war das Einlegen",
+                                ch + 1,
+                                slot.mah
+                            )
+                        });
+                        results_changed |= gezaehlt;
+                    }
+                } else if !slot.armed {
+                    // Strom ist versiegt: naechster Lauf darf beginnen.
+                    slot.armed = true;
+                }
+                if m.voltage_v > 0.05 {
+                    slot.last_idle_voltage = m.voltage_v;
+                }
+            }
+
+            // Ohne Stromfluss steht nur Rauschen in der Zeile, es sei
+            // denn, der Benutzer will es ausdruecklich.
+            if run_id.is_some() && (record_idle || m.is_active()) {
+                rows.push(build_row(run_id.as_deref().unwrap_or(""), slot, &m));
+            }
+        }
+
+        for msg in messages {
+            st.log(msg);
+        }
+        st.stats.samples_recorded += rows.len() as u64;
+        st.stats.duplicate_polls += duplicates;
+        for gap in update_gaps {
+            st.stats.device_update_ms = smooth(st.stats.device_update_ms, gap);
+        }
+    }
+
+    if let Some(w) = writer.as_mut() {
+        for row in &rows {
+            let _ = w.write_row(row);
+        }
+    }
+
+    if results_changed {
+        save_report(state, writer);
+    }
+}
+
+fn build_row(run_id: &str, slot: &SlotState, m: &Metrics) -> Vec<String> {
+    let (mode, _) = m.mode_text();
+    let (chem, _) = m.chemistry_text();
+    let (size, _) = m.size_text();
+    vec![
+        run_id.to_string(),
+        Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
+        format!("{:.3}", slot.runtime_s()),
+        (slot.slot + 1).to_string(),
+        slot.label.clone(),
+        m.mode_id.to_string(),
+        mode.to_string(),
+        chem.to_string(),
+        size.to_string(),
+        format!("{:.3}", m.voltage_v),
+        format!("{:.3}", m.current_a),
+        format!("{:.3}", slot.mah),
+        format!("{:.3}", slot.mwh),
+        format!("{:.1}", m.power_mw()),
+        m.power_raw.to_string(),
+        m.capacity_raw.to_string(),
+        m.energy_mwh.to_string(),
+        m.device_time_s.to_string(),
+        m.temperature_c.to_string(),
+        m.internal_temperature_c.to_string(),
+        m.resistance_mohm.to_string(),
+        m.progress_pct.to_string(),
+    ]
+}
+
+fn save_report(state: &Arc<Mutex<AppState>>, writer: &Option<RunWriter>) {
+    let Some(w) = writer else { return };
+    let st = state.lock().unwrap();
+    let Some(run) = st.run.as_ref() else { return };
+    let report = RunReport {
+        run_id: run.id.clone(),
+        note: run.note.clone(),
+        started: run.started.clone(),
+        device_model: st.info.model.clone(),
+        device_name: st.info.name.clone(),
+        app_version: st.info.app_version.clone(),
+        cutoff_v: st.cutoff_v,
+        cutoffs: st.effective_cutoffs(),
+        results: st
+            .slots
+            .iter()
+            .flat_map(|s| s.results.iter().cloned())
+            .collect(),
+    };
+    let dir = w.dir.clone();
+    let comma = st.decimal_comma;
+    drop(st);
+    let _ = crate::export::write_report(&dir, &report, comma);
+}
+
+/// Legt einen neuen Lauf an.
+///
+/// `automatic` steuert nur, was im Protokoll steht. Laeuft schon einer,
+/// wird er vorher sauber geschlossen, statt die offene Datei zu verlieren.
+fn start_run(
+    state: &Arc<Mutex<AppState>>,
+    writer: &mut Option<RunWriter>,
+    note: String,
+    automatic: bool,
+) {
+    if state.lock().unwrap().run.is_some() {
+        stop_run(state, writer, automatic);
+    }
+
+    let id = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    let (base, comma) = {
+        let st = state.lock().unwrap();
+        (st.runs_dir.clone(), st.decimal_comma)
+    };
+
+    match RunWriter::create(&base, &id, comma) {
+        Ok(w) => {
+            let mut st = state.lock().unwrap();
+            for s in st.slots.iter_mut() {
+                s.reset();
+            }
+            st.run = Some(RunInfo {
+                id: id.clone(),
+                note,
+                started: Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+                rows: 0,
+            });
+            st.stats.samples_recorded = 0;
+            st.log(if automatic {
+                format!("Aufzeichnung {id} startete von selbst: ein Schacht zieht Strom")
+            } else {
+                format!("Aufzeichnung {id} gestartet")
+            });
+            drop(st);
+            *writer = Some(w);
+        }
+        Err(e) => {
+            let mut st = state.lock().unwrap();
+            st.log(format!("Aufzeichnung ließ sich nicht anlegen: {e}"));
+        }
+    }
+}
+
+/// Schliesst den laufenden Durchgang ab und schreibt die Ergebnisse.
+fn stop_run(state: &Arc<Mutex<AppState>>, writer: &mut Option<RunWriter>, automatic: bool) {
+    {
+        let mut st = state.lock().unwrap();
+        let cutoffs = st.effective_cutoffs();
+        // Beim Beenden von Hand nichts verwerfen: wer selbst auf Stop
+        // drueckt, will das Ergebnis sehen, auch ein winziges. Die
+        // Untergrenze ist gegen das Zucken beim Einlegen gedacht, nicht
+        // gegen kurze Messungen mit Absicht.
+        let min_mah = if automatic { st.min_run_mah } else { 0.0 };
+        let grund = if automatic {
+            "Aufzeichnung lief automatisch aus"
+        } else {
+            "Aufzeichnung von Hand beendet"
+        };
+        for s in st.slots.iter_mut() {
+            if s.phase == Phase::Running {
+                s.finish(grund.into(), &cutoffs, min_mah);
+            }
+        }
+    }
+    save_report(state, writer);
+    if let Some(mut w) = writer.take() {
+        let _ = w.flush();
+    }
+    let mut st = state.lock().unwrap();
+    if let Some(run) = st.run.take() {
+        st.log(if automatic {
+            format!("Aufzeichnung {} endete von selbst: nirgends floss noch Strom", run.id)
+        } else {
+            format!("Aufzeichnung {} beendet", run.id)
+        });
+    }
+}
+
+fn handle_command(
+    cmd: Command,
+    state: &Arc<Mutex<AppState>>,
+    charger: &mut Option<Charger>,
+    writer: &mut Option<RunWriter>,
+) {
+    match cmd {
+        Command::StartRun { note } => start_run(state, writer, note, false),
+        Command::StopRun => stop_run(state, writer, false),
+        Command::SetCutoffs(list) => {
+            let mut st = state.lock().unwrap();
+            st.cutoffs = list;
+        }
+        Command::SetAutoStart(v) => {
+            let mut st = state.lock().unwrap();
+            st.auto_start = v;
+        }
+        Command::SetAutoStop(min) => {
+            let mut st = state.lock().unwrap();
+            st.auto_stop_min = min;
+        }
+        Command::SetDecimalComma(v) => {
+            let mut st = state.lock().unwrap();
+            st.decimal_comma = v;
+        }
+        Command::SetMinRun(v) => {
+            let mut st = state.lock().unwrap();
+            st.min_run_mah = v.clamp(0.0, 100.0);
+        }
+        Command::SetRunsDir(dir) => {
+            // Der laufende Durchgang schreibt in seinen Ordner weiter;
+            // mitten im Lauf die Datei zu wechseln wuerde die Messung
+            // zerreissen.
+            let mut st = state.lock().unwrap();
+            st.log(format!("Speicherort: {}", dir.display()));
+            st.runs_dir = dir;
+        }
+        Command::SetLabel { slot, label } => {
+            {
+                let mut st = state.lock().unwrap();
+                if let Some(s) = st.slots.iter_mut().find(|s| s.slot == slot) {
+                    s.label = label.chars().take(24).collect();
+                    let l = s.label.clone();
+                    // Auch die schon festgehaltenen Ergebnisse umbenennen,
+                    // sonst steht in der Tabelle das alte Kuerzel.
+                    for r in s.results.iter_mut() {
+                        r.label = l.clone();
+                    }
+                }
+            }
+            save_report(state, writer);
+        }
+        Command::SetSweep(d) => {
+            let mut st = state.lock().unwrap();
+            st.sweep = d.clamp(MIN_SWEEP, MAX_SWEEP);
+        }
+        Command::SetCutoff(v) => {
+            let mut st = state.lock().unwrap();
+            st.cutoff_v = v.clamp(0.1, 4.5);
+        }
+        Command::SetOnlyOnChange(b) => {
+            let mut st = state.lock().unwrap();
+            st.only_on_change = b;
+        }
+        Command::SetRecordIdle(b) => {
+            let mut st = state.lock().unwrap();
+            st.record_idle = b;
+        }
+        Command::ResetSlot(slot) => {
+            let mut st = state.lock().unwrap();
+            if let Some(s) = st.slots.iter_mut().find(|s| s.slot == slot) {
+                s.reset();
+            }
+        }
+        Command::Reconnect => {
+            *charger = None;
+            let mut st = state.lock().unwrap();
+            st.connected = false;
+            st.log("Verbindung wird neu aufgebaut");
+        }
+        Command::Rename(name) => {
+            if let Some(c) = charger.as_mut() {
+                let r = c.rename(&name);
+                let mut st = state.lock().unwrap();
+                match r {
+                    Ok(()) => st.log(format!(
+                        "Gerät in \"{name}\" umbenannt — es startet jetzt neu"
+                    )),
+                    Err(e) => st.log(format!("Umbenennen schlug fehl: {e}")),
+                }
+                st.connected = false;
+                drop(st);
+                *charger = None;
+            }
+        }
+        Command::Shutdown => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ein Zucken beim Einlegen soll keine Ergebniszeile werden.
+    ///
+    /// Beobachtet am 18.12.2026: beim Einlegen einer Zelle entstand ein
+    /// "Durchgang" von 0,6 mAh und 17 Sekunden, der danach in der
+    /// Ergebnistabelle stand.
+    #[test]
+    fn ein_zucken_beim_einlegen_wird_verworfen() {
+        let mut winzig = SlotState::new(0);
+        winzig.phase = Phase::Running;
+        winzig.mah = 0.6;
+        assert!(
+            !winzig.finish("Einlegen".into(), &[0.90], 1.0),
+            "0,6 mAh liegen unter der Grenze"
+        );
+        assert!(winzig.results.is_empty(), "kein Ergebnis festgehalten");
+        assert_eq!(winzig.phase, Phase::Done, "der Durchgang ist trotzdem zu");
+
+        let mut echt = SlotState::new(0);
+        echt.phase = Phase::Running;
+        echt.mah = 50.1;
+        assert!(echt.finish("Fertig".into(), &[0.90], 1.0), "50 mAh zaehlen");
+        assert_eq!(echt.results.len(), 1);
+
+        // Grenze 0 behaelt alles.
+        let mut alles = SlotState::new(0);
+        alles.phase = Phase::Running;
+        alles.mah = 0.6;
+        assert!(alles.finish("Von Hand".into(), &[0.90], 0.0));
+        assert_eq!(alles.results.len(), 1);
+    }
+
+    /// Kopfzeile und Datenzeile muessen gleich lang sein.
+    ///
+    /// Spalte und Wert stehen in zwei verschiedenen Dateien. Wer eine
+    /// Spalte ergaenzt und den Wert vergisst, verschiebt ab dort jede
+    /// Spalte um eins -- ohne Fehlermeldung, und in einer Datei, die
+    /// erst Wochen spaeter jemand anschaut.
+    #[test]
+    fn kopfzeile_und_datenzeile_passen_zusammen() {
+        let m = Metrics {
+            channel: 0,
+            mode_id: 6,
+            chemistry_id: 4,
+            size_id: 0,
+            temperature_c: 30,
+            internal_temperature_c: 31,
+            progress_pct: 10,
+            voltage_v: 1.280,
+            current_a: -0.193,
+            resistance_mohm: 284,
+            power_raw: -247,
+            energy_mwh: 342,
+            capacity_raw: 259,
+            device_time_s: 5336,
+        };
+        let slot = SlotState::new(0);
+        let row = build_row("testlauf", &slot, &m);
+        assert_eq!(
+            row.len(),
+            crate::export::SAMPLE_COLUMNS.len(),
+            "Datenzeile {} Felder, Kopfzeile {} Spalten",
+            row.len(),
+            crate::export::SAMPLE_COLUMNS.len()
+        );
+
+        // Und der Wert muss unter der richtigen Ueberschrift stehen.
+        let spalte = crate::export::SAMPLE_COLUMNS
+            .iter()
+            .position(|c| *c == "dev_leistung_roh")
+            .expect("Spalte fehlt");
+        assert_eq!(row[spalte], "-247");
+    }
+    use crate::model::parse_metrics;
+
+    /// Ein eigener Ordner je Testlauf, damit sich zwei Tests nicht in die
+    /// Quere kommen.
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "isdt-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Ein Lauf legt seine Dateien an und hinterlaesst beim Beenden einen
+    /// vollstaendigen Satz, auch wenn kein einziger Messwert ankam.
+    #[test]
+    fn ein_lauf_legt_dateien_an_und_schliesst_sauber() {
+        let dir = temp_dir("lauf");
+        let state = Arc::new(Mutex::new(AppState::new(dir.clone())));
+        let mut writer = None;
+
+        start_run(&state, &mut writer, "Notiz".into(), false);
+        assert!(writer.is_some(), "Schreiber angelegt");
+        let id = state
+            .lock()
+            .unwrap()
+            .run
+            .as_ref()
+            .expect("Lauf laeuft")
+            .id
+            .clone();
+
+        stop_run(&state, &mut writer, true);
+        assert!(writer.is_none(), "Schreiber geschlossen");
+        assert!(state.lock().unwrap().run.is_none(), "kein Lauf mehr");
+
+        for datei in ["messwerte.csv", "ergebnisse.csv", "ergebnisse.json"] {
+            assert!(
+                dir.join(&id).join(datei).exists(),
+                "{datei} fehlt"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ein zweiter Start schliesst den ersten Lauf ab, statt die offene
+    /// Datei einfach fallen zu lassen.
+    #[test]
+    fn ein_zweiter_start_schliesst_den_ersten_lauf() {
+        let dir = temp_dir("zweitstart");
+        let state = Arc::new(Mutex::new(AppState::new(dir.clone())));
+        let mut writer = None;
+
+        start_run(&state, &mut writer, String::new(), false);
+        let erster = state.lock().unwrap().run.as_ref().unwrap().id.clone();
+
+        // Der Ordnername kommt aus der Uhrzeit auf die Sekunde genau.
+        std::thread::sleep(Duration::from_millis(1100));
+        start_run(&state, &mut writer, String::new(), true);
+        let zweiter = state.lock().unwrap().run.as_ref().unwrap().id.clone();
+
+        assert_ne!(erster, zweiter, "zwei verschiedene Laeufe");
+        assert!(
+            dir.join(&erster).join("ergebnisse.json").exists(),
+            "der erste Lauf wurde abgeschlossen"
+        );
+        stop_run(&state, &mut writer, false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ein laufender Durchgang wird beim Beenden festgehalten und traegt
+    /// den Grund, der zum Anlass passt.
+    #[test]
+    fn das_beenden_haelt_laufende_schaechte_fest() {
+        let dir = temp_dir("festhalten");
+        let state = Arc::new(Mutex::new(AppState::new(dir.clone())));
+        let mut writer = None;
+        start_run(&state, &mut writer, String::new(), false);
+
+        {
+            let mut st = state.lock().unwrap();
+            // Hier geht es darum, dass das Beenden laufende Schaechte
+            // festhaelt. Der Schacht kommt in diesem Aufbau auf 0 mAh,
+            // weil keine Zeit vergeht -- die Untergrenze wuerde ihn
+            // sonst verwerfen. Die hat ihren eigenen Test.
+            st.min_run_mah = 0.0;
+            let t0 = Instant::now();
+            let m = metrics(1.5, -0.2);
+            st.slots[0].begin(&m, t0);
+            st.slots[0].integrate(&m, t0);
+        }
+
+        stop_run(&state, &mut writer, true);
+
+        let st = state.lock().unwrap();
+        let r = st.slots[0].last_result().expect("Ergebnis festgehalten");
+        assert!(r.discharging);
+        assert_eq!(r.finish_reason, "Aufzeichnung lief automatisch aus");
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Baut einen Messwert mit Spannung und Strom, sonst aus einem echten
+    /// Mitschnitt vom Geraet.
+    fn metrics(u_v: f64, i_a: f64) -> Metrics {
+        const PAYLOAD: &str = "df000204001c1c00f9040000750100005200300000000e010000";
+        let bytes: Vec<u8> = (0..PAYLOAD.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&PAYLOAD[i..i + 2], 16).unwrap())
+            .collect();
+        let mut m = parse_metrics(&bytes).unwrap();
+        m.voltage_v = u_v;
+        m.current_a = i_a;
+        m
+    }
+
+    fn state() -> AppState {
+        AppState::new(PathBuf::from("."))
+    }
+
+    #[test]
+    fn schwellen_enthalten_die_eingestellte_endspannung() {
+        let mut st = state();
+        st.cutoff_v = 0.95;
+        // Absteigend, ohne Dubletten, mit der eingestellten Schwelle drin.
+        assert_eq!(st.effective_cutoffs(), vec![1.00, 0.95, 0.90, 0.80]);
+    }
+
+    #[test]
+    fn eine_schwelle_die_schon_dabei_ist_kommt_nicht_doppelt() {
+        let mut st = state();
+        st.cutoff_v = 0.90;
+        assert_eq!(st.effective_cutoffs(), vec![1.00, 0.90, 0.80]);
+    }
+
+    #[test]
+    fn integration_ueber_eine_stunde_ergibt_den_strom_in_mah() {
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics(1.5, -0.2), t0);
+        s.integrate(&metrics(1.5, -0.2), t0);
+        // Eine Stunde bei 0,2 A sind 200 mAh und bei 1,5 V 300 mWh.
+        s.integrate(&metrics(1.5, -0.2), t0 + Duration::from_secs(3600));
+
+        assert!((s.mah - 200.0).abs() < 0.01, "mAh: {}", s.mah);
+        assert!((s.mwh - 300.0).abs() < 0.01, "mWh: {}", s.mwh);
+        assert_eq!(s.samples.len(), 2);
+    }
+
+    #[test]
+    fn der_erste_messpunkt_zaehlt_noch_nichts() {
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics(1.5, -0.2), t0);
+        s.integrate(&metrics(1.5, -0.2), t0);
+        // Ohne ein zweites Intervall gibt es nichts zu integrieren.
+        assert_eq!(s.mah, 0.0);
+        assert_eq!(s.mwh, 0.0);
+    }
+
+    #[test]
+    fn ein_abschluss_sperrt_den_schacht_gegen_den_reststrom() {
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics(1.5, -0.2), t0);
+        s.integrate(&metrics(1.5, -0.2), t0);
+        s.integrate(&metrics(0.9, -0.2), t0 + Duration::from_secs(3600));
+        s.finish("Test".into(), &[0.90], 0.0);
+
+        assert_eq!(s.phase, Phase::Done);
+        // Genau das verhindert, dass der abklingende Reststrom des C4 EVO
+        // als neuer Durchgang gilt und das Ergebnis ueberschreibt.
+        assert!(!s.armed, "nach dem Abschluss muss der Schacht gesperrt sein");
+        assert_eq!(s.results.len(), 1);
+        assert!(s.results[0].mah > 199.0);
+    }
+
+    #[test]
+    fn ein_zweiter_durchgang_loescht_den_ersten_nicht() {
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+
+        s.begin(&metrics(1.5, -0.2), t0);
+        s.integrate(&metrics(1.5, -0.2), t0);
+        s.integrate(&metrics(0.9, -0.2), t0 + Duration::from_secs(3600));
+        s.finish("Entladen beendet".into(), &[0.90], 0.0);
+
+        // Das Geraet schaltet aufs Laden um: neuer Durchgang, alter bleibt.
+        s.armed = true;
+        let t1 = t0 + Duration::from_secs(3700);
+        s.begin(&metrics(1.2, 0.5), t1);
+        s.integrate(&metrics(1.2, 0.5), t1);
+        s.integrate(&metrics(1.45, 0.5), t1 + Duration::from_secs(3600));
+        s.finish("Laden beendet".into(), &[0.90], 0.0);
+
+        assert_eq!(s.results.len(), 2);
+        assert_eq!(s.results[0].finish_reason, "Entladen beendet");
+        assert_eq!(s.results[1].finish_reason, "Laden beendet");
+        // Der zweite Durchgang faengt bei null an, nicht beim alten Stand.
+        assert!((s.results[1].mah - 500.0).abs() < 0.01, "{}", s.results[1].mah);
+    }
+
+    #[test]
+    fn die_richtung_steht_im_ergebnis() {
+        let t0 = Instant::now();
+
+        let mut entladen = SlotState::new(0);
+        entladen.begin(&metrics(1.5, -0.2), t0);
+        entladen.integrate(&metrics(1.5, -0.2), t0);
+        entladen.finish("Test".into(), &[0.90], 0.0);
+        assert!(entladen.results[0].discharging);
+
+        let mut laden = SlotState::new(1);
+        laden.begin(&metrics(1.2, 0.5), t0);
+        laden.integrate(&metrics(1.2, 0.5), t0);
+        laden.finish("Test".into(), &[0.90], 0.0);
+        assert!(!laden.results[0].discharging);
+        // Eine steigende Kurve liefert keine Schwellenwerte.
+        assert!(laden.results[0].cutoffs.is_empty());
+    }
+
+    #[test]
+    fn zuruecksetzen_behaelt_das_kuerzel() {
+        let mut s = SlotState::new(2);
+        s.label = "GG".into();
+        let t0 = Instant::now();
+        s.begin(&metrics(1.5, -0.2), t0);
+        s.integrate(&metrics(1.5, -0.2), t0);
+        s.finish("Test".into(), &[0.90], 0.0);
+
+        s.reset();
+        assert_eq!(s.label, "GG");
+        assert_eq!(s.slot, 2);
+        assert!(s.results.is_empty());
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.armed);
+    }
+
+    #[test]
+    fn stromrichtung_entscheidet_ueber_laden_und_entladen() {
+        assert!(metrics(1.5, -0.2).is_discharging());
+        assert!(metrics(1.5, 0.5).is_charging());
+        // Unterhalb der Schwelle gilt der Schacht als ruhend.
+        assert!(!metrics(1.5, -0.01).is_active());
+    }
+}

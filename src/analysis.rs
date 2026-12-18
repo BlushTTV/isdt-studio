@@ -1,0 +1,341 @@
+//! Auswertung einer Entladekurve fuer beliebige Endspannungen.
+//!
+//! Grundlage ist immer die eigene Integration ueber die Messpunkte
+//! (Trapezregel), nicht die Zaehler des Geraets.
+//!
+//! Zur Einordnung der Ergebnisse:
+//!
+//! * Liegt die gewuenschte Endspannung **innerhalb** der gemessenen Kurve
+//!   (z. B. 1,00 V bei einem Lauf bis 0,90 V), ist das Ergebnis eine exakte
+//!   Teilmenge der Messdaten. Der Durchgang durch die Schwelle wird linear
+//!   zwischen den Nachbarpunkten interpoliert. -> `extrapolated == false`
+//!
+//! * Liegt sie **darunter** (z. B. 0,80 V, wenn bei 0,90 V Schluss war),
+//!   gibt es dafuer keine Messdaten. Der Wert wird aus der Steigung des
+//!   Kurvenendes hochgerechnet. -> `extrapolated == true`
+//!
+//! Die Hochrechnung nimmt die Steigung dU/dmAh des letzten Kurvenstuecks
+//! als konstant an. Weil echte Zellen am Ende staerker einbrechen,
+//! unterschaetzt das Verfahren eher, als dass es uebertreibt.
+//!
+//! Alle Spannungen sind Spannungen **unter Last**, so wie das Geraet misst.
+
+use serde::{Deserialize, Serialize};
+
+/// Ein Messpunkt einer Entladung.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    /// Sekunden seit Beginn des Laufs.
+    pub t_s: f64,
+    /// Spannung unter Last, in Volt.
+    pub u_v: f64,
+    /// Strombetrag in Ampere.
+    pub i_a: f64,
+}
+
+/// Ergebnis fuer eine bestimmte Endspannung.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CutoffResult {
+    pub cutoff_v: f64,
+    pub mah: f64,
+    pub mwh: f64,
+    pub runtime_s: f64,
+    /// `true`, wenn der Wert hochgerechnet und nicht gemessen ist.
+    pub extrapolated: bool,
+    /// Klartext, wie das Ergebnis zustande kam.
+    pub note: String,
+}
+
+/// Ladung (mAh) und Energie (mWh) zwischen zwei Messpunkten.
+fn trapezoid(a: &Sample, b: &Sample) -> (f64, f64) {
+    let dt_h = (b.t_s - a.t_s) / 3600.0;
+    if dt_h <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let i_avg_ma = (a.i_a + b.i_a) / 2.0 * 1000.0;
+    let p_avg_mw = (a.u_v * a.i_a + b.u_v * b.i_a) / 2.0 * 1000.0;
+    (i_avg_ma * dt_h, p_avg_mw * dt_h)
+}
+
+/// Punkt auf der Verbindungsgeraden a-b bei der Spannung `u_target`.
+fn interpolate(a: &Sample, b: &Sample, u_target: f64) -> Sample {
+    let du = a.u_v - b.u_v;
+    if du.abs() < 1e-9 {
+        return *b;
+    }
+    let f = ((a.u_v - u_target) / du).clamp(0.0, 1.0);
+    Sample {
+        t_s: a.t_s + f * (b.t_s - a.t_s),
+        u_v: u_target,
+        i_a: a.i_a + f * (b.i_a - a.i_a),
+    }
+}
+
+/// Steigung dU/dmAh am Kurvenende, per linearer Regression.
+///
+/// Nutzt die letzten 10 % der gelieferten Kapazitaet, mindestens 4 Punkte.
+/// `None`, wenn die Kurve dort nicht faellt -- dann waere jede
+/// Hochrechnung unsinnig.
+fn tail_slope(samples: &[Sample], cum_mah: &[f64]) -> Option<f64> {
+    let n = samples.len();
+    if n < 4 || cum_mah.len() < n {
+        return None;
+    }
+    let total = *cum_mah.last()?;
+    if total <= 0.0 {
+        return None;
+    }
+
+    let mut start = n.saturating_sub(4);
+    for (i, &c) in cum_mah.iter().enumerate().take(n) {
+        if c >= total * 0.90 {
+            start = i.min(n.saturating_sub(4));
+            break;
+        }
+    }
+
+    let xs = &cum_mah[start..n];
+    let ys: Vec<f64> = samples[start..n].iter().map(|s| s.u_v).collect();
+    let m = xs.len();
+    if m < 2 {
+        return None;
+    }
+
+    let mean_x = xs.iter().sum::<f64>() / m as f64;
+    let mean_y = ys.iter().sum::<f64>() / m as f64;
+    let num: f64 = xs
+        .iter()
+        .zip(&ys)
+        .map(|(x, y)| (x - mean_x) * (y - mean_y))
+        .sum();
+    let den: f64 = xs.iter().map(|x| (x - mean_x).powi(2)).sum();
+    if den <= 1e-12 {
+        return None;
+    }
+
+    let slope = num / den; // Volt je mAh, muss negativ sein
+    if slope >= -1e-9 {
+        return None;
+    }
+    Some(slope)
+}
+
+/// Wertet eine Entladekurve fuer eine Endspannung aus.
+///
+/// `None`, wenn die Daten dafuer nicht reichen -- lieber kein Ergebnis als
+/// ein geratenes.
+pub fn evaluate(samples: &[Sample], cutoff_v: f64) -> Option<CutoffResult> {
+    let pts: Vec<Sample> = samples.iter().copied().filter(|s| s.i_a > 0.0).collect();
+    if pts.len() < 2 {
+        return None;
+    }
+
+    let mut mah = 0.0;
+    let mut mwh = 0.0;
+    let mut cum_mah = vec![0.0];
+    let t_start = pts[0].t_s;
+
+    for w in pts.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+
+        if b.u_v <= cutoff_v && cutoff_v < a.u_v {
+            let crossing = interpolate(a, b, cutoff_v);
+            let (d_mah, d_mwh) = trapezoid(a, &crossing);
+            mah += d_mah;
+            mwh += d_mwh;
+            return Some(CutoffResult {
+                cutoff_v,
+                mah,
+                mwh,
+                runtime_s: crossing.t_s - t_start,
+                extrapolated: false,
+                note: "Gemessen. Schwellendurchgang zwischen zwei Messpunkten interpoliert."
+                    .into(),
+            });
+        }
+
+        let (d_mah, d_mwh) = trapezoid(a, b);
+        mah += d_mah;
+        mwh += d_mwh;
+        cum_mah.push(mah);
+    }
+
+    let last = *pts.last()?;
+
+    if last.u_v <= cutoff_v {
+        return Some(CutoffResult {
+            cutoff_v,
+            mah,
+            mwh,
+            runtime_s: last.t_s - t_start,
+            extrapolated: false,
+            note: "Gemessen. Lauf endete auf oder unter dieser Schwelle.".into(),
+        });
+    }
+
+    // Schwelle liegt unterhalb des Messbereichs -> hochrechnen.
+    let slope = tail_slope(&pts, &cum_mah)?;
+    let extra_mah = (last.u_v - cutoff_v) / slope.abs();
+    let u_avg = (last.u_v + cutoff_v) / 2.0;
+    let extra_mwh = extra_mah * u_avg;
+    let extra_s = if last.i_a > 0.0 {
+        extra_mah / (last.i_a * 1000.0) * 3600.0
+    } else {
+        0.0
+    };
+
+    Some(CutoffResult {
+        cutoff_v,
+        mah: mah + extra_mah,
+        mwh: mwh + extra_mwh,
+        runtime_s: (last.t_s - t_start) + extra_s,
+        extrapolated: true,
+        note: format!(
+            "Geschätzt. Der Lauf endete bei {:.3} V, also oberhalb dieser Schwelle — \
+             es gibt dafür keine Messdaten. Hochgerechnet aus der Steigung des \
+             Kurvenendes ({:.1} mV je 100 mAh). Echte Zellen brechen am Ende stärker \
+             ein, der wahre Wert dürfte also eher etwas darunter liegen.",
+            last.u_v,
+            slope.abs() * 1000.0 * 100.0
+        ),
+    })
+}
+
+/// Wertet eine Kurve fuer mehrere Endspannungen aus.
+pub fn evaluate_all(samples: &[Sample], cutoffs: &[f64]) -> Vec<CutoffResult> {
+    cutoffs
+        .iter()
+        .filter_map(|&c| evaluate(samples, c))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Beim Laden steigt die Spannung. Eine Endspannung auszuwerten
+    /// ergaebe dabei keinen Sinn, und geraten wird hier nichts.
+    #[test]
+    fn eine_ladekurve_liefert_keine_schwellenwerte() {
+        let mut pts = Vec::new();
+        let (mut t, mut u) = (0.0f64, 1.20f64);
+        while u < 1.45 {
+            pts.push(Sample { t_s: t, u_v: u, i_a: 0.5 });
+            u += 0.005;
+            t += 10.0;
+        }
+        assert!(pts.len() > 10);
+
+        // Alle Schwellen liegen unter der ganzen Kurve.
+        for c in [1.00, 0.90, 0.80] {
+            assert!(
+                evaluate(&pts, c).is_none(),
+                "fuer {c} V darf es kein Ergebnis geben"
+            );
+        }
+        assert!(evaluate_all(&pts, &[1.00, 0.90, 0.80]).is_empty());
+    }
+
+    const I: f64 = 0.2;
+
+    fn flat(u: f64, secs: usize) -> Vec<Sample> {
+        (0..=secs)
+            .step_by(2)
+            .map(|t| Sample {
+                t_s: t as f64,
+                u_v: u,
+                i_a: I,
+            })
+            .collect()
+    }
+
+    /// Linear fallende Spannung bei konstantem Strom.
+    ///
+    /// Der letzte Punkt liegt genau auf `u_end`, so wie ein echter Lauf
+    /// an der Endspannung aufhoert. Ohne diesen Abschluss bliebe die
+    /// Kurve knapp darueber stehen, und `evaluate` muesste fuer `u_end`
+    /// hochrechnen statt zu messen -- zu Recht.
+    fn ramp(u0: f64, u_end: f64, total_mah: f64) -> Vec<Sample> {
+        let mut out = Vec::new();
+        let (mut t, mut mah) = (0.0f64, 0.0f64);
+        while mah < total_mah {
+            let frac = mah / total_mah;
+            out.push(Sample {
+                t_s: t,
+                u_v: u0 + (u_end - u0) * frac,
+                i_a: I,
+            });
+            mah += I * 1000.0 * 2.0 / 3600.0;
+            t += 2.0;
+        }
+        // Abschlusspunkt exakt auf der Endspannung.
+        let t_end = total_mah / (I * 1000.0) * 3600.0;
+        out.push(Sample {
+            t_s: t_end,
+            u_v: u_end,
+            i_a: I,
+        });
+        out
+    }
+
+    #[test]
+    fn integriert_konstante_spannung_exakt() {
+        // 1 h bei 0,2 A = 200 mAh; bei 1,2 V sind das 240 mWh.
+        let r = evaluate(&flat(1.2, 3600), 1.20).expect("sollte auswertbar sein");
+        assert!((r.mah - 200.0).abs() < 0.5, "mAh war {}", r.mah);
+        assert!((r.mwh - 240.0).abs() < 0.6, "mWh war {}", r.mwh);
+        assert!(!r.extrapolated);
+    }
+
+    #[test]
+    fn rampe_bis_zur_endspannung() {
+        let r = evaluate(&ramp(1.5, 0.90, 1200.0), 0.90).unwrap();
+        assert!(!r.extrapolated, "Lauf endet genau auf 0,90 V, also gemessen");
+        assert!((r.mah - 1200.0).abs() < 5.0, "mAh war {}", r.mah);
+        // Mittlere Spannung 1,2 V -> 1200 mAh * 1,2 V = 1440 mWh
+        assert!((r.mwh - 1440.0).abs() < 10.0, "mWh war {}", r.mwh);
+    }
+
+    #[test]
+    fn schwelle_im_messbereich_ist_gemessen() {
+        // U = 1,0 V bei 5/6 der Kurve -> 1000 mAh
+        let r = evaluate(&ramp(1.5, 0.90, 1200.0), 1.00).unwrap();
+        assert!((r.mah - 1000.0).abs() < 5.0, "mAh war {}", r.mah);
+        assert!(!r.extrapolated, "1,00 V liegt in der Kurve");
+    }
+
+    #[test]
+    fn schwelle_unter_dem_messbereich_ist_geschaetzt() {
+        // Steigung 0,6 V je 1200 mAh -> 0,1 V entspricht 200 mAh
+        let r = evaluate(&ramp(1.5, 0.90, 1200.0), 0.80).unwrap();
+        assert!(r.extrapolated, "0,80 V hat keine Messdaten");
+        assert!((r.mah - 1400.0).abs() < 25.0, "mAh war {}", r.mah);
+        assert!(r.note.contains("Geschätzt"));
+    }
+
+    #[test]
+    fn schwellen_sind_monoton() {
+        let c = ramp(1.5, 0.90, 1200.0);
+        let a = evaluate(&c, 1.00).unwrap().mah;
+        let b = evaluate(&c, 0.90).unwrap().mah;
+        let d = evaluate(&c, 0.80).unwrap().mah;
+        assert!(a < b && b < d, "{a} < {b} < {d} verletzt");
+    }
+
+    #[test]
+    fn ohne_gefaelle_wird_nicht_geraten() {
+        assert!(evaluate(&[], 0.9).is_none());
+        assert!(evaluate(&flat(1.2, 2), 0.9).is_none(), "ein Punkt reicht nicht");
+        assert!(
+            evaluate(&flat(1.2, 600), 0.80).is_none(),
+            "flache Kurve darf nicht hochgerechnet werden"
+        );
+    }
+
+    #[test]
+    fn mehrere_schwellen_auf_einmal() {
+        let r = evaluate_all(&ramp(1.5, 0.90, 1200.0), &[1.00, 0.90, 0.80]);
+        assert_eq!(r.len(), 3);
+        assert!(!r[0].extrapolated && !r[1].extrapolated && r[2].extrapolated);
+    }
+}

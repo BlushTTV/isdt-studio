@@ -1,0 +1,25 @@
+# Was Cargo beim Bauen anlegt.
+/target/
+
+# Das fertige Programm. 12 MB, und bei jeder Aenderung komplett neu --
+# das gehoert zu einem Release, nicht in die Quelltextgeschichte.
+/isdt-studio.exe
+*.exe
+
+# Zeigt auf einen Pfad, den es nur auf diesem Rechner gibt.
+# Wer das Projekt woanders baut, braucht die Datei nicht.
+/.cargo/
+
+# Aufgezeichnete Messungen und die Einstellungen liegen normalerweise
+# unter %APPDATA%\isdt-studio, koennten beim Ausprobieren aber auch
+# hier landen. Das sind eigene Daten und keine Programmbestandteile.
+/laeufe/
+/einstellungen.json
+*.csv
+
+# Betriebssystem- und Editorkram
+Thumbs.db
+desktop.ini
+.DS_Store
+/.vscode/
+/.idea/

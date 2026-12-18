@@ -1,0 +1,165 @@
+//! ISDT Studio -- Messen und Auswerten mit ISDT-Ladegeraeten.
+//!
+//! Laeuft auf Windows, macOS und Linux. Spricht das Geraet ueber USB-HID
+//! direkt an, ohne isdttool.
+//!
+//! Aufrufe:
+//!
+//! ```text
+//! isdt-studio                      Oberflaeche starten
+//! isdt-studio --probe              Geraet kurz pruefen und beenden
+//! isdt-studio --runs-dir <Pfad>    anderen Speicherort verwenden
+//! ```
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod analysis;
+mod config;
+mod device;
+mod export;
+mod model;
+mod protocol;
+mod sampler;
+mod ui;
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+use crate::device::Charger;
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print_help();
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--probe") {
+        return probe();
+    }
+
+    let runs_dir = match args.iter().position(|a| a == "--runs-dir") {
+        Some(i) => args
+            .get(i + 1)
+            .map(PathBuf::from)
+            .unwrap_or_else(default_runs_dir),
+        None => default_runs_dir(),
+    };
+    let _ = std::fs::create_dir_all(&runs_dir);
+
+    // Die Einstellungen liegen im Programmordner, nicht im Messordner:
+    // wer mit --runs-dir eine andere Platte ansteuert, will deswegen
+    // nicht seine Kuerzel und sein Farbthema verlieren.
+    let config_dir = app_dir();
+    let _ = std::fs::create_dir_all(&config_dir);
+
+    // Die Einstellungen schon hier lesen: die Fenstergroesse muss
+    // feststehen, bevor das Fenster aufgeht.
+    let cfg = crate::config::Config::load(&config_dir);
+
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size(cfg.window_size.unwrap_or([1180.0, 820.0]))
+            .with_maximized(cfg.maximized)
+            .with_min_inner_size([820.0, 560.0])
+            .with_title("ISDT Studio"),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "ISDT Studio",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, runs_dir, config_dir, cfg)))),
+    )
+    .map_err(|e| anyhow::anyhow!("Fenster liess sich nicht oeffnen: {e}"))
+}
+
+fn print_help() {
+    println!(
+        "ISDT Studio -- Messen und Auswerten mit ISDT-Ladegeraeten\n\
+         \n\
+         Aufrufe:\n  \
+           isdt-studio                   Oberflaeche starten\n  \
+           isdt-studio --probe           Geraet kurz pruefen und beenden\n  \
+           isdt-studio --runs-dir <Pfad> anderen Speicherort verwenden\n\
+         \n\
+         Standard-Speicherort: {}",
+        default_runs_dir().display()
+    );
+}
+
+/// Der Ordner des Programms, je nach System an der ueblichen Stelle.
+fn app_dir() -> PathBuf {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    };
+    match base {
+        Some(b) => b.join("isdt-studio"),
+        None => PathBuf::from("."),
+    }
+}
+
+/// Wo die Laeufe abgelegt werden.
+fn default_runs_dir() -> PathBuf {
+    app_dir().join("laeufe")
+}
+
+/// Kurzer Hardwaretest ohne Oberflaeche.
+fn probe() -> Result<()> {
+    let found = device::find_devices()?;
+    println!("Gefundene Geraete: {}", found.len());
+    for d in &found {
+        println!(
+            "  {:04x}:{:04x}  {} {}",
+            d.vendor_id, d.product_id, d.manufacturer, d.product
+        );
+    }
+    if found.is_empty() {
+        println!("Kein ISDT-Geraet gefunden. Datenfaehiges USB-C-Kabel verwendet?");
+        return Ok(());
+    }
+
+    let mut c = Charger::open_first()?;
+    println!("Verbindungstest: {:?}", c.link_test()?);
+
+    let info = c.device_info()?;
+    println!(
+        "Modell {}  Name {}  HW {}  Bootloader {}  Anwendung {}",
+        info.model, info.name, info.hardware_version, info.bootloader_version, info.app_version
+    );
+    match c.serial_number()? {
+        Some(s) => println!("Seriennummer: {s}"),
+        None => println!("Seriennummer: vom Geraet nicht unterstuetzt"),
+    }
+
+    let channels = c.detect_channel_count(&info.model, 16);
+    println!("Schaechte: {channels}");
+
+    for ch in 0..channels {
+        match c.metrics(ch)? {
+            Some(m) => println!(
+                "  Schacht {}: {:.3} V  {:+.3} A  Modus {} ({})  {} mAh  {} mWh",
+                ch + 1,
+                m.voltage_v,
+                m.current_a,
+                m.mode_id,
+                m.mode_text().0,
+                m.capacity_raw,
+                m.energy_mwh
+            ),
+            None => println!("  Schacht {}: keine Antwort", ch + 1),
+        }
+    }
+    println!(
+        "Letzte Einzelabfrage: {:.2} ms",
+        c.last_roundtrip.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}

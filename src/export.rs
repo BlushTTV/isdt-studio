@@ -1,0 +1,390 @@
+//! Speichern und Ausgeben der Messdaten.
+//!
+//! Je Lauf entsteht ein Ordner mit drei Dateien:
+//!
+//! * `messwerte.csv`   -- jeder aufgezeichnete Messpunkt
+//! * `ergebnisse.csv`  -- Endergebnisse je Schacht, inklusive der Schwellen
+//! * `ergebnisse.json` -- dasselbe strukturiert, mit den Begruendungstexten
+//!
+//! Trennzeichen ist `;`, Dezimaltrennzeichen `.`. Das importiert Excel mit
+//! deutschen Einstellungen ohne Nachfrage.
+
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::analysis::CutoffResult;
+
+/// Eingefrorenes Endergebnis eines Schachts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SlotResult {
+    pub slot: u8,
+    pub label: String,
+    /// `true`, wenn entladen wurde, `false` beim Laden.
+    ///
+    /// Ohne diese Angabe sind ein Lade- und ein Entladedurchgang in der
+    /// Tabelle nicht zu unterscheiden, und die Schwellenauswertung ergibt
+    /// nur beim Entladen einen Sinn.
+    #[serde(default = "wahr")]
+    pub discharging: bool,
+    /// Ruhespannung kurz vor dem Anlegen der Last.
+    pub u_start_v: f64,
+    /// Erste Spannung unter Last.
+    pub u_start_load_v: f64,
+    pub u_end_v: f64,
+    pub mah: f64,
+    pub mwh: f64,
+    pub runtime_s: f64,
+    pub samples: usize,
+    pub finished_at: String,
+    pub finish_reason: String,
+    pub chemistry: String,
+    pub size: String,
+    /// Letzter Kapazitaetszaehler des Geraets, zum Vergleich.
+    pub dev_capacity_mah: i32,
+    /// Letzter Energiezaehler des Geraets, zum Vergleich.
+    pub dev_energy_mwh: i16,
+    /// Innenwiderstand am Ende des Laufs, wie ihn das Geraet meldet.
+    #[serde(default)]
+    pub resistance_mohm: u16,
+    pub cutoffs: Vec<CutoffResult>,
+}
+
+fn wahr() -> bool {
+    true
+}
+
+impl SlotResult {
+    /// Laufzeit als `h:mm:ss`.
+    pub fn runtime_hms(&self) -> String {
+        let s = self.runtime_s.round() as i64;
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    }
+
+    pub fn cutoff(&self, v: f64) -> Option<&CutoffResult> {
+        self.cutoffs.iter().find(|c| (c.cutoff_v - v).abs() < 0.001)
+    }
+}
+
+/// Kopfzeile der Messwertdatei.
+pub const SAMPLE_COLUMNS: &[&str] = &[
+    "lauf",
+    "zeit_iso",
+    "t_s",
+    "schacht",
+    "kuerzel",
+    "modus_id",
+    "modus_text",
+    "chemie",
+    "groesse",
+    "spannung_v",
+    "strom_a",
+    "mah",
+    "mwh",
+    "leistung_mw",
+    // Die Leistung, die das Geraet selbst meldet -- im Gegensatz zu
+    // leistung_mw, das aus Spannung mal Strom gerechnet ist. Beide
+    // nebeneinander zeigen, ob der gemeldete Strom zu den uebrigen
+    // Angaben des Geraets passt.
+    "dev_leistung_roh",
+    "dev_kapazitaet_mah",
+    "dev_energie_mwh",
+    "dev_zeit_s",
+    "temperatur_c",
+    "innentemperatur_c",
+    "widerstand_mohm",
+    "fortschritt_pct",
+];
+
+/// Schreibt die Messwerte eines Laufs fortlaufend mit.
+/// Macht aus einem Zahlenfeld eines mit Dezimalkomma.
+///
+/// Nur rein numerische Felder werden angefasst. Ein Zeitstempel wie
+/// `2026-12-16T13:37:14.445` enthaelt Buchstaben und Doppelpunkte und
+/// bleibt damit unberuehrt -- sonst waere er hinterher unlesbar.
+pub fn decimal_comma(field: &str) -> String {
+    let numeric = !field.is_empty()
+        && field.chars().any(|c| c.is_ascii_digit())
+        && field
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == '+');
+    if numeric {
+        field.replace('.', ",")
+    } else {
+        field.to_string()
+    }
+}
+
+/// Setzt eine Zeile zusammen, auf Wunsch mit Dezimalkomma.
+fn join_row(fields: &[String], comma: bool) -> String {
+    if comma {
+        fields
+            .iter()
+            .map(|f| decimal_comma(f))
+            .collect::<Vec<_>>()
+            .join(";")
+    } else {
+        fields.join(";")
+    }
+}
+
+pub struct RunWriter {
+    pub dir: PathBuf,
+    sink: BufWriter<File>,
+    pub rows: u64,
+    /// Zahlen mit Komma statt Punkt schreiben.
+    comma: bool,
+}
+
+impl RunWriter {
+    /// Legt den Ordner an und schreibt die Kopfzeile.
+    pub fn create(base: &Path, run_id: &str, comma: bool) -> Result<Self> {
+        let dir = base.join(run_id);
+        fs::create_dir_all(&dir)
+            .with_context(|| format!("Ordner {} liess sich nicht anlegen", dir.display()))?;
+        let path = dir.join("messwerte.csv");
+        let file = File::create(&path)
+            .with_context(|| format!("{} liess sich nicht anlegen", path.display()))?;
+        let mut sink = BufWriter::new(file);
+        writeln!(sink, "{}", SAMPLE_COLUMNS.join(";"))?;
+        Ok(Self {
+            dir,
+            sink,
+            rows: 0,
+            comma,
+        })
+    }
+
+    /// Haengt eine Zeile an.
+    pub fn write_row(&mut self, fields: &[String]) -> Result<()> {
+        writeln!(self.sink, "{}", join_row(fields, self.comma))?;
+        self.rows += 1;
+        // Alle 20 Zeilen auf die Platte durchreichen, damit ein Absturz
+        // nicht Stunden an Messung mitnimmt.
+        if self.rows % 20 == 0 {
+            self.sink.flush()?;
+        }
+        Ok(())
+    }
+
+    pub fn flush(&mut self) -> Result<()> {
+        self.sink.flush()?;
+        Ok(())
+    }
+}
+
+/// Kopf einer Ergebnisdatei.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunReport {
+    pub run_id: String,
+    pub note: String,
+    pub started: String,
+    pub device_model: String,
+    pub device_name: String,
+    pub app_version: String,
+    pub cutoff_v: f64,
+    pub cutoffs: Vec<f64>,
+    pub results: Vec<SlotResult>,
+}
+
+/// Schreibt `ergebnisse.json` und `ergebnisse.csv`.
+pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
+    fs::create_dir_all(dir)?;
+
+    let json = serde_json::to_string_pretty(report).context("JSON liess sich nicht bauen")?;
+    fs::write(dir.join("ergebnisse.json"), json)
+        .context("ergebnisse.json liess sich nicht schreiben")?;
+
+    let mut head: Vec<String> = vec![
+        "kuerzel".into(),
+        "schacht".into(),
+        "art".into(),
+        "start_spannung_v".into(),
+        "start_spannung_last_v".into(),
+        "end_spannung_v".into(),
+        "mah".into(),
+        "mwh".into(),
+        "laufzeit_s".into(),
+        "laufzeit_hms".into(),
+        "messpunkte".into(),
+        "grund".into(),
+        "dev_kapazitaet_mah".into(),
+        "dev_energie_mwh".into(),
+        "widerstand_mohm".into(),
+    ];
+    for c in &report.cutoffs {
+        head.push(format!("mah_{c:.2}V"));
+        head.push(format!("mwh_{c:.2}V"));
+        head.push(format!("geschaetzt_{c:.2}V"));
+    }
+
+    let mut out = String::new();
+    out.push_str(&head.join(";"));
+    out.push('\n');
+
+    for r in &report.results {
+        let mut row = vec![
+            r.label.clone(),
+            (r.slot + 1).to_string(),
+            if r.discharging { "entladen" } else { "geladen" }.to_string(),
+            format!("{:.3}", r.u_start_v),
+            format!("{:.3}", r.u_start_load_v),
+            format!("{:.3}", r.u_end_v),
+            format!("{:.1}", r.mah),
+            format!("{:.1}", r.mwh),
+            format!("{:.1}", r.runtime_s),
+            r.runtime_hms(),
+            r.samples.to_string(),
+            r.finish_reason.clone(),
+            r.dev_capacity_mah.to_string(),
+            r.dev_energy_mwh.to_string(),
+            r.resistance_mohm.to_string(),
+        ];
+        for c in &report.cutoffs {
+            match r.cutoff(*c) {
+                Some(cr) => {
+                    row.push(format!("{:.1}", cr.mah));
+                    row.push(format!("{:.1}", cr.mwh));
+                    row.push(if cr.extrapolated { "ja" } else { "nein" }.into());
+                }
+                None => {
+                    row.push(String::new());
+                    row.push(String::new());
+                    row.push(String::new());
+                }
+            }
+        }
+        out.push_str(&join_row(&row, comma));
+        out.push('\n');
+    }
+
+    fs::write(dir.join("ergebnisse.csv"), out)
+        .context("ergebnisse.csv liess sich nicht schreiben")?;
+    Ok(())
+}
+
+/// Listet die gespeicherten Laeufe, neueste zuerst.
+pub fn list_runs(base: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(base) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    out.sort_by(|a, b| b.cmp(a));
+    out
+}
+
+/// Laedt den Bericht eines gespeicherten Laufs.
+pub fn load_report(base: &Path, run_id: &str) -> Result<RunReport> {
+    let path = base.join(run_id).join("ergebnisse.json");
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("{} liess sich nicht lesen", path.display()))?;
+    serde_json::from_str(&text).context("ergebnisse.json ist beschaedigt")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nur Zahlen bekommen ein Komma. Ein Zeitstempel bleibt lesbar,
+    /// sonst waere die Zeitspalte hinterher Unsinn.
+    #[test]
+    fn das_dezimalkomma_trifft_nur_zahlen() {
+        assert_eq!(decimal_comma("1.398"), "1,398");
+        assert_eq!(decimal_comma("-0.195"), "-0,195");
+        assert_eq!(decimal_comma("42"), "42");
+        assert_eq!(decimal_comma("2026-12-16T13:37:14.445"), "2026-12-16T13:37:14.445");
+        assert_eq!(decimal_comma("2026-12-16_13-37-14"), "2026-12-16_13-37-14");
+        assert_eq!(decimal_comma("entladen"), "entladen");
+        assert_eq!(decimal_comma(""), "");
+    }
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("isdt-studio-test-{name}"));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    fn sample_result() -> SlotResult {
+        SlotResult {
+            slot: 0,
+            label: "GG".into(),
+            discharging: true,
+            u_start_v: 1.52,
+            u_start_load_v: 1.41,
+            u_end_v: 0.90,
+            mah: 1183.4,
+            mwh: 1402.7,
+            runtime_s: 21300.0,
+            samples: 21300,
+            finished_at: "2026-12-16T12:00:00".into(),
+            finish_reason: "Endspannung 0.90 V erreicht".into(),
+            chemistry: "NiMH".into(),
+            size: "AAA".into(),
+            dev_capacity_mah: 1180,
+            dev_energy_mwh: 1399,
+            resistance_mohm: 312,
+            cutoffs: vec![CutoffResult {
+                cutoff_v: 0.80,
+                mah: 1310.0,
+                mwh: 1510.0,
+                runtime_s: 23580.0,
+                extrapolated: true,
+                note: "Geschätzt.".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn laufzeit_als_stunden_minuten_sekunden() {
+        let r = sample_result();
+        assert_eq!(r.runtime_hms(), "5:55:00");
+    }
+
+    #[test]
+    fn schreibt_messwerte_mit_kopfzeile() {
+        let base = tmpdir("writer");
+        let mut w = RunWriter::create(&base, "lauf1", false).unwrap();
+        w.write_row(&["a".into(), "b".into()]).unwrap();
+        w.flush().unwrap();
+        let text = fs::read_to_string(base.join("lauf1").join("messwerte.csv")).unwrap();
+        assert!(text.starts_with("lauf;zeit_iso;t_s;schacht;kuerzel"));
+        assert!(text.trim_end().ends_with("a;b"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn bericht_laesst_sich_schreiben_und_wieder_lesen() {
+        let base = tmpdir("report");
+        let report = RunReport {
+            run_id: "lauf1".into(),
+            note: "Test".into(),
+            started: "2026-12-16T11:00:00".into(),
+            device_model: "C4EVO".into(),
+            device_name: "C4EVO".into(),
+            app_version: "2.0.0.3".into(),
+            cutoff_v: 0.90,
+            cutoffs: vec![0.80],
+            results: vec![sample_result()],
+        };
+        write_report(&base.join("lauf1"), &report, false).unwrap();
+
+        let csv = fs::read_to_string(base.join("lauf1").join("ergebnisse.csv")).unwrap();
+        assert!(csv.contains("mah_0.80V;mwh_0.80V;geschaetzt_0.80V"));
+        assert!(csv.contains(";ja"), "Schaetzung muss als solche markiert sein");
+
+        let back = load_report(&base, "lauf1").unwrap();
+        assert_eq!(back.results.len(), 1);
+        assert_eq!(back.results[0].label, "GG");
+        assert!(back.results[0].cutoffs[0].extrapolated);
+
+        assert_eq!(list_runs(&base), vec!["lauf1".to_string()]);
+        let _ = fs::remove_dir_all(&base);
+    }
+}

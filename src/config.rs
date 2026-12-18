@@ -1,0 +1,305 @@
+//! Einstellungen, die einen Neustart ueberdauern.
+//!
+//! Liegt als lesbare JSON-Datei neben dem Messordner. Wer sie von Hand
+//! aendern oder loeschen will, kann das: fehlende Felder fallen auf den
+//! Vorgabewert zurueck, eine kaputte Datei wird kommentarlos durch die
+//! Vorgaben ersetzt. Eine Einstellung, die beim naechsten Start wieder
+//! weg waere, ist keine Einstellung.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Hoechstzahl der Schaechte, fuer die Kuerzel vorgehalten werden.
+pub const MAX_SLOTS: usize = 24;
+
+/// Auswahl an Akzentfarben.
+///
+/// Als Namen statt als Zahlenwerte, damit die Datei lesbar bleibt und
+/// eine spaetere Umsortierung niemandem die Farbe verstellt.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    Blau,
+    Gruen,
+    Bernstein,
+    Violett,
+    Tuerkis,
+    Rosa,
+}
+
+impl Accent {
+    /// Alle Farben in der Reihenfolge, in der sie zur Auswahl stehen.
+    pub const ALL: [Accent; 6] = [
+        Accent::Blau,
+        Accent::Gruen,
+        Accent::Bernstein,
+        Accent::Violett,
+        Accent::Tuerkis,
+        Accent::Rosa,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Accent::Blau => "Blau",
+            Accent::Gruen => "Grün",
+            Accent::Bernstein => "Bernstein",
+            Accent::Violett => "Violett",
+            Accent::Tuerkis => "Türkis",
+            Accent::Rosa => "Rosa",
+        }
+    }
+
+    /// Der Farbwert als RGB.
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Accent::Blau => [0x4a, 0xa8, 0xff],
+            Accent::Gruen => [0x3d, 0xdc, 0x84],
+            Accent::Bernstein => [0xff, 0xb0, 0x20],
+            Accent::Violett => [0xc0, 0x84, 0xfc],
+            Accent::Tuerkis => [0x2d, 0xd4, 0xbf],
+            Accent::Rosa => [0xf4, 0x72, 0xb6],
+        }
+    }
+}
+
+/// Alles, was die Oberflaeche sich merkt.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Config {
+    // -- Messung --
+    /// Abstand zwischen zwei vollen Durchlaeufen, in Millisekunden.
+    pub sweep_ms: u64,
+    /// Endspannung, gegen die ausgewertet wird. Beendet nichts.
+    pub cutoff_v: f64,
+    /// Weitere Schwellen fuer die Ergebnistabelle.
+    pub cutoffs: Vec<f64>,
+    /// Nur aufzeichnen, wenn sich der Messwert geaendert hat.
+    pub only_on_change: bool,
+    /// Auch Schaechte ohne Stromfluss mitschreiben.
+    pub record_idle: bool,
+
+    // -- Automatik --
+    /// Aufzeichnung selbsttaetig starten, sobald ein Schacht Strom zieht.
+    pub auto_start: bool,
+    /// Aufzeichnung selbsttaetig beenden, wenn so viele Minuten lang
+    /// nirgends Strom geflossen ist. 0 schaltet das ab.
+    pub auto_stop_min: u64,
+
+    // -- Dateien --
+    /// Zahlen mit Komma statt Punkt schreiben.
+    ///
+    /// Deutsches Excel liest eine Spalte mit Dezimalpunkt als Text und
+    /// rechnet dann nicht damit. Zeitstempel bleiben unberuehrt.
+    pub decimal_comma: bool,
+
+    // -- Aussehen --
+    pub light_theme: bool,
+    pub accent: Accent,
+    /// Schriftgroesse als Faktor, 1.0 ist die Vorgabe.
+    pub font_scale: f32,
+    /// Abgerundete Ecken und weiche Uebergaenge.
+    pub rounded: bool,
+
+    // -- Oberflaeche --
+    pub show_voltage: bool,
+    pub show_current: bool,
+    /// Kuerzel je Schacht, Reihenfolge wie die Schaechte.
+    pub labels: Vec<String>,
+
+    /// Durchgaenge unterhalb dieser Kapazitaet gar nicht erst festhalten.
+    ///
+    /// Beim Einlegen einer Zelle zuckt kurz Strom, bevor das Geraet seinen
+    /// Durchgang wirklich beginnt. Ohne Untergrenze steht dafuer eine
+    /// Zeile von 0,6 mAh und 17 Sekunden in der Ergebnistabelle, die
+    /// niemand haben will. 0 heisst: alles behalten.
+    pub min_run_mah: f64,
+
+    // -- Fenster --
+    /// Zuletzt benutzte Fenstergroesse in Punkten.
+    ///
+    /// Nur die Groesse, nicht die Position: ein Platz auf einem zweiten
+    /// Bildschirm, den es beim naechsten Start nicht mehr gibt, waere ein
+    /// Fenster, das niemand mehr sieht.
+    pub window_size: Option<[f32; 2]>,
+    /// Ob das Fenster maximiert war.
+    pub maximized: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            sweep_ms: 200,
+            cutoff_v: 0.90,
+            cutoffs: vec![1.00, 0.90, 0.80],
+            only_on_change: true,
+            record_idle: false,
+            auto_start: false,
+            auto_stop_min: 5,
+            decimal_comma: false,
+            light_theme: false,
+            accent: Accent::Blau,
+            font_scale: 1.0,
+            rounded: true,
+            show_voltage: true,
+            show_current: false,
+            labels: vec![String::new(); MAX_SLOTS],
+            min_run_mah: 1.0,
+            window_size: None,
+            maximized: false,
+        }
+    }
+}
+
+impl Config {
+    /// Wo die Datei liegt.
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join("einstellungen.json")
+    }
+
+    /// Laedt die Einstellungen; bei jedem Fehler die Vorgaben.
+    ///
+    /// Eine unlesbare Datei ist kein Grund, den Start zu verweigern --
+    /// wer die Oberflaeche aufmacht, will messen, nicht JSON reparieren.
+    pub fn load(dir: &Path) -> Self {
+        let mut cfg: Config = std::fs::read_to_string(Self::path(dir))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        cfg.repair();
+        cfg
+    }
+
+    /// Bringt Werte in den erlaubten Bereich.
+    ///
+    /// Die Datei ist von Hand aenderbar, also muss ein Tippfehler darin
+    /// glimpflich ausgehen statt die Oberflaeche unbrauchbar zu machen.
+    pub fn repair(&mut self) {
+        self.sweep_ms = self.sweep_ms.clamp(50, 5000);
+        self.cutoff_v = self.cutoff_v.clamp(0.1, 4.5);
+        self.font_scale = self.font_scale.clamp(0.8, 1.6);
+        self.auto_stop_min = self.auto_stop_min.min(600);
+
+        self.cutoffs.retain(|c| (0.1..=4.5).contains(c));
+        self.cutoffs
+            .sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        self.cutoffs.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+        self.cutoffs.truncate(8);
+
+        if self.labels.len() < MAX_SLOTS {
+            self.labels.resize(MAX_SLOTS, String::new());
+        }
+        self.labels.truncate(MAX_SLOTS);
+
+        if !self.min_run_mah.is_finite() || self.min_run_mah < 0.0 {
+            self.min_run_mah = 0.0;
+        }
+        self.min_run_mah = self.min_run_mah.min(100.0);
+
+        // Ein Fenster kleiner als das Mindestmass oder groesser als jeder
+        // Bildschirm waere nicht mehr zu bedienen.
+        if let Some([w, h]) = self.window_size {
+            if !w.is_finite() || !h.is_finite() || w < 640.0 || h < 420.0 || w > 20000.0 || h > 20000.0
+            {
+                self.window_size = None;
+            }
+        }
+        for l in self.labels.iter_mut() {
+            if l.chars().count() > 16 {
+                *l = l.chars().take(16).collect();
+            }
+        }
+    }
+
+    /// Schreibt die Einstellungen.
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        std::fs::write(Self::path(dir), text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vorgaben_sind_in_sich_stimmig() {
+        let c = Config::default();
+        assert_eq!(c.labels.len(), MAX_SLOTS);
+        assert!(c.cutoffs.contains(&c.cutoff_v));
+        assert!(c.cutoffs.windows(2).all(|w| w[0] > w[1]), "absteigend");
+    }
+
+    #[test]
+    fn unsinn_in_der_datei_wird_eingefangen() {
+        let mut c = Config {
+            sweep_ms: 10,
+            cutoff_v: 99.0,
+            cutoffs: vec![0.8, 9.9, 0.8, 1.0, -3.0],
+            font_scale: 40.0,
+            labels: vec!["x".repeat(99)],
+            ..Default::default()
+        };
+        c.repair();
+
+        assert_eq!(c.sweep_ms, 50, "auf den kleinsten Takt begrenzt");
+        assert_eq!(c.cutoff_v, 4.5, "auf den groessten Wert begrenzt");
+        assert_eq!(c.cutoffs, vec![1.0, 0.8], "sortiert, ohne Dubletten");
+        assert_eq!(c.font_scale, 1.6);
+        assert_eq!(c.labels.len(), MAX_SLOTS, "aufgefuellt");
+        assert_eq!(c.labels[0].chars().count(), 16, "gekuerzt");
+    }
+
+    /// Eine unbrauchbare Fenstergroesse wird verworfen, statt ein Fenster
+    /// zu erzeugen, das niemand mehr greifen kann.
+    #[test]
+    fn unbrauchbare_fenstergroessen_werden_verworfen() {
+        for groesse in [[10.0, 10.0], [f32::NAN, 800.0], [99999.0, 800.0]] {
+            let mut c = Config {
+                window_size: Some(groesse),
+                ..Default::default()
+            };
+            c.repair();
+            assert_eq!(c.window_size, None, "{groesse:?}");
+        }
+
+        let mut gut = Config {
+            window_size: Some([1180.0, 820.0]),
+            ..Default::default()
+        };
+        gut.repair();
+        assert_eq!(gut.window_size, Some([1180.0, 820.0]));
+    }
+
+    #[test]
+    fn eine_kaputte_datei_liefert_die_vorgaben() {
+        let dir = std::env::temp_dir().join(format!("isdt-cfg-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(Config::path(&dir), "{kein json").unwrap();
+
+        assert_eq!(Config::load(&dir), Config::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gespeichertes_kommt_unveraendert_zurueck() {
+        let dir = std::env::temp_dir().join(format!("isdt-cfg-rt-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        let mut c = Config {
+            auto_start: true,
+            auto_stop_min: 12,
+            decimal_comma: true,
+            accent: Accent::Tuerkis,
+            light_theme: true,
+            ..Default::default()
+        };
+        c.labels[2] = "VMP".into();
+        c.save(&dir).unwrap();
+
+        assert_eq!(Config::load(&dir), c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
