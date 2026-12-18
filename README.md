@@ -361,6 +361,32 @@ einer Fenstergröße, die niemand mehr greifen könnte.
 
 </details>
 
+---
+
+## Haftung und Gewähr
+
+Dieses Programm ist aus eigenem Interesse entstanden und wird **ohne jede
+Gewähr** weitergegeben. Es gibt keine Zusicherung, dass es läuft, dass es auf
+deinem Gerät läuft, oder dass die Zahlen, die es anzeigt, stimmen.
+
+Das Protokoll des Ladegeräts ist nicht dokumentiert, sondern durch Beobachten
+am Gerät erschlossen. Was hier als *gemessen* bezeichnet wird, wurde an **einem
+einzigen** C4 EVO mit einer bestimmten Firmware nachgemessen. Eine andere
+Firmware, ein anderes Modell oder schon ein anderes Exemplar kann sich anders
+verhalten — und dann sind die hier gezeigten Deutungen falsch, ohne dass das
+Programm etwas davon merkt.
+
+Die Benutzung geschieht **auf eigene Gefahr**. Für Schäden an Gerät, Zellen,
+Rechner oder sonstigem Eigentum, für falsche Messwerte und für Entscheidungen,
+die jemand darauf stützt, wird keine Haftung übernommen.
+
+Das Programm steuert nichts: Laden und Entladen stellst du am Ladegerät ein,
+und das Ladegerät allein führt es aus. Wie mit Akkus und Batterien umzugehen
+ist, steht in deren Unterlagen und in denen des Ladegeräts — nicht hier.
+
+Dieses Projekt steht in keiner Verbindung zu ISDT. Alle Namen gehören ihren
+Inhabern.
+
 <br>
 
 ---
@@ -721,3 +747,27 @@ cycle of a recording, and the catching of nonsense in the settings file — down
 to a window size nobody could grab any more.
 
 </details>
+
+---
+
+## Liability and warranty
+
+This program grew out of personal interest and is passed on **without any
+warranty**. There is no assurance that it runs, that it runs on your device, or
+that the figures it shows are correct.
+
+The charger's protocol is not documented; it was worked out by watching the
+device. What is called *measured* here was measured on **a single** C4 EVO with
+one particular firmware. Another firmware, another model, or even another unit
+of the same model may behave differently — and the interpretations shown here
+would then be wrong, without the program noticing.
+
+Use is **at your own risk**. No liability is accepted for damage to the device,
+to cells, to the computer or to any other property, for incorrect readings, or
+for decisions anyone bases on them.
+
+The program controls nothing: charging and discharging are set on the charger,
+and the charger alone carries them out. How to handle cells and batteries is in
+their documentation and in the charger's — not here.
+
+This project is not affiliated with ISDT. All names belong to their owners.
