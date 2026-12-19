@@ -10,11 +10,18 @@
 
 **Lizenz: [PolyForm Noncommercial 1.0.0](LICENSE.md)** — frei nutzbar, nur nicht kommerziell
 
+[![Demo im Browser öffnen](https://img.shields.io/badge/Demo-im%20Browser%20ausprobieren-2ea043?style=for-the-badge)](https://blushttv.github.io/isdt-studio/)
 [![Fragen? Komm auf Discord](https://img.shields.io/badge/Discord-Fragen%20und%20Austausch-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
 
 </div>
 
 ![Vier Schächte in einem Lauf: einer entlädt noch, drei sind fertig](bilder/live-ansicht.png)
+
+> **[Ohne Installation ausprobieren →](https://blushttv.github.io/isdt-studio/)**
+> Dieselbe Oberfläche, als WebAssembly im Browser. Sie spielt einen echten
+> aufgezeichneten Lauf ab — vier AAA-Zellen über sieben Stunden entladen, auf
+> anderthalb Minuten gerafft. Kein Ladegerät nötig. Ein Gerät *anschließen*
+> geht dort allerdings nicht: an USB-HID kommt ein Browser nicht heran.
 
 Das Programm spricht das Gerät direkt über USB-HID an — isdttool, Python oder
 ein Browser werden nicht gebraucht. Entwickelt und geprüft am **ISDT C4 EVO**
@@ -544,11 +551,18 @@ Inhabern.
 
 **Licence: [PolyForm Noncommercial 1.0.0](LICENSE.md)** — free to use, just not commercially
 
+[![Open the browser demo](https://img.shields.io/badge/Demo-try%20it%20in%20your%20browser-2ea043?style=for-the-badge)](https://blushttv.github.io/isdt-studio/)
 [![Questions? Join on Discord](https://img.shields.io/badge/Discord-Questions%20and%20discussion-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
 
 </div>
 
 ![Four slots in one run: one still discharging, three finished](bilder/live-ansicht.png)
+
+> **[Try it without installing →](https://blushttv.github.io/isdt-studio/)**
+> The same interface, compiled to WebAssembly. It replays a real recorded run —
+> four AAA cells discharged over seven hours, compressed into about ninety
+> seconds. No charger needed. *Connecting* a device there is not possible,
+> though: a browser cannot reach USB-HID.
 
 The program talks to the device directly over USB-HID — no isdttool, no Python,
 no browser. Developed and verified on the **ISDT C4 EVO** (hardware 1.0.0.4,

@@ -8,8 +8,13 @@
   <meta name="description"
     content="Browser-Demo von ISDT Studio: ein aufgezeichneter Entladelauf, abgespielt in der echten Oberfläche. Kein Ladegerät nötig." />
 
-  <!-- Trunk baut das Rust-Programm hierher. -->
-  <link data-trunk rel="rust" data-wasm-opt="z" />
+  <!-- Trunk baut das Rust-Programm hierher.
+
+       Die Freigaben fuer wasm-opt sind noetig, weil rustc inzwischen
+       Befehle wie memory.fill erzeugt. Das mitgelieferte binaryen
+       lehnt die sonst beim Pruefen ab und bricht den Bau ab. -->
+  <link data-trunk rel="rust" data-wasm-opt="z"
+        data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals" />
 
   <style>
     :root {
