@@ -264,11 +264,14 @@ pub struct App {
     /// wird aus dem Hinweis deshalb ein Fenster, das sich antippen
     /// laesst.
     hinweis: Option<(String, String)>,
-    /// Lauf, dessen Loeschung gerade bestaetigt werden soll.
+    /// Laeufe, deren Loeschung gerade bestaetigt werden soll.
     ///
     /// Geloescht wird erst nach ausdruecklicher Rueckfrage: die Messdaten
     /// sind oft stundenlange Durchgaenge und nirgends sonst vorhanden.
-    delete_candidate: Option<String>,
+    ///
+    /// Eine Liste, weil derselbe Weg fuer einen einzelnen Lauf und fuer
+    /// eine ganze Auswahl gilt. Leer heisst: keine Rueckfrage offen.
+    delete_candidates: Vec<String>,
 
     // Vergleich
     runs: Vec<String>,
@@ -384,7 +387,7 @@ impl App {
             selected_runs: Vec::new(),
             run_list,
             run_filter: String::new(),
-            delete_candidate: None,
+            delete_candidates: Vec::new(),
             compare_view: CompareView::Kurven,
             rename: None,
             hinweis: None,
@@ -2478,7 +2481,7 @@ impl App {
             });
 
         if let Some(id) = loeschen {
-            self.delete_candidate = Some(id);
+            self.delete_candidates = vec![id];
         }
         if let Some(id) = umbenennen_von {
             self.umbenennen_oeffnen(&id);
@@ -2495,6 +2498,22 @@ impl App {
             {
                 self.selected_runs.clear();
                 toggled = true;
+            }
+            if ui
+                .add_enabled(
+                    !self.selected_runs.is_empty(),
+                    egui::Button::new(
+                        RichText::new("Auswahl löschen")
+                            .size(11.0)
+                            .color(bad_color()),
+                    ),
+                )
+                .on_hover_text("Alle angehakten Läufe löschen")
+                .clicked()
+            {
+                // Dieselbe Rueckfrage wie beim einzelnen Lauf, nur mit
+                // mehreren Kennungen darin.
+                self.delete_candidates = self.selected_runs.clone();
             }
             if ui
                 .button(RichText::new("Ordner").size(11.0))
@@ -2917,24 +2936,49 @@ impl App {
 
     /// Die Rueckfrage vor dem Loeschen.
     fn loesch_rueckfrage(&mut self, ui: &mut Ui) {
-        let Some(id) = self.delete_candidate.clone() else {
+        if self.delete_candidates.is_empty() {
             return;
-        };
+        }
+        let ids = self.delete_candidates.clone();
+        let anzahl = ids.len();
         let mut schliessen = false;
         let mut jetzt_loeschen = false;
 
         egui::Modal::new(egui::Id::unique("lauf_loeschen")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.heading("Lauf löschen?");
+            if anzahl == 1 {
+                ui.heading("Lauf löschen?");
+            } else {
+                ui.heading(format!("{anzahl} Läufe löschen?"));
+            }
             ui.add_space(6.0);
-            ui.label(format!("{id}"));
+
+            if anzahl == 1 {
+                ui.label(&ids[0]);
+            } else {
+                // Bei vielen Laeufen ist die Zahl allein zu wenig: wer
+                // loescht, will sehen, was weg ist. Die Liste bleibt
+                // trotzdem im Rahmen.
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        for id in &ids {
+                            ui.label(RichText::new(id).size(12.0));
+                        }
+                    });
+            }
+
             ui.add_space(6.0);
             ui.label(
-                RichText::new(
+                RichText::new(if anzahl == 1 {
                     "Der ganze Ordner mit Messwerten und Ergebnissen wird gelöscht. \
                      Das lässt sich nicht rückgängig machen; die Dateien gehen nicht \
-                     in den Papierkorb.",
-                )
+                     in den Papierkorb."
+                } else {
+                    "Alle zugehörigen Ordner mit Messwerten und Ergebnissen werden \
+                     gelöscht. Das lässt sich nicht rückgängig machen; die Dateien \
+                     gehen nicht in den Papierkorb."
+                })
                 .color(muted())
                 .size(12.0),
             );
@@ -2943,37 +2987,53 @@ impl App {
                 if ui.button("Abbrechen").clicked() {
                     schliessen = true;
                 }
-                if ui
-                    .button(RichText::new("Endgültig löschen").color(bad_color()))
-                    .clicked()
-                {
+                let knopf = if anzahl == 1 {
+                    "Endgültig löschen".to_string()
+                } else {
+                    format!("Alle {anzahl} endgültig löschen")
+                };
+                if ui.button(RichText::new(knopf).color(bad_color())).clicked() {
                     jetzt_loeschen = true;
                 }
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        if ui.small_button("Ordner zeigen").clicked() {
-                            let _ = open_folder(&self.runs_dir.join(&id));
-                        }
-                    },
-                );
+                if anzahl == 1 {
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui.small_button("Ordner zeigen").clicked() {
+                                let _ = open_folder(&self.runs_dir.join(&ids[0]));
+                            }
+                        },
+                    );
+                }
             });
         });
 
         if jetzt_loeschen {
-            match export::delete_run(&self.runs_dir, &id) {
-                Ok(()) => {
-                    self.selected_runs.retain(|x| x != &id);
-                    self.refresh_runs();
-                    self.reload_comparison();
-                    self.status = Some(format!("Lauf {id} gelöscht"));
-                }
-                Err(e) => self.compare_error = Some(format!("{id} liess sich nicht löschen: {e}")),
+            let (geloescht, fehler) = export::delete_runs(&self.runs_dir, &ids);
+            // Nur die wirklich geloeschten verlieren ihren Haken. Was
+            // fehlschlug, bleibt angehakt und laesst sich sofort erneut
+            // versuchen, statt in der Liste gesucht werden zu muessen.
+            self.selected_runs.retain(|x| !geloescht.contains(x));
+            self.refresh_runs();
+            self.reload_comparison();
+
+            self.status = Some(match (geloescht.len(), ids.len()) {
+                (0, _) => "Nichts gelöscht".to_string(),
+                (1, 1) => format!("Lauf {} gelöscht", ids[0]),
+                (n, _) => format!("{n} Läufe gelöscht"),
+            });
+            if !fehler.is_empty() {
+                self.compare_error = Some(format!(
+                    "{} von {} liessen sich nicht löschen — {}",
+                    fehler.len(),
+                    ids.len(),
+                    fehler.join("; ")
+                ));
             }
             schliessen = true;
         }
         if schliessen {
-            self.delete_candidate = None;
+            self.delete_candidates.clear();
         }
     }
 

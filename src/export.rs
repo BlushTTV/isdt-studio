@@ -531,6 +531,24 @@ pub fn delete_run(_base: &Path, _run_id: &str) -> Result<()> {
     anyhow::bail!("Die Demo im Browser kann nichts löschen: die Läufe sind fest eingebaut.")
 }
 
+/// Loescht mehrere Laeufe. Zurueck kommt, welche es wurden, und was
+/// schiefging.
+///
+/// Ein Fehlschlag haelt die anderen nicht auf. Sonst bliebe bei einem
+/// einzigen gesperrten Ordner der ganze Rest liegen, und der Benutzer
+/// saehe nicht, was nun geloescht ist und was nicht.
+pub fn delete_runs(base: &Path, ids: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut geloescht = Vec::new();
+    let mut fehler = Vec::new();
+    for id in ids {
+        match delete_run(base, id) {
+            Ok(()) => geloescht.push(id.clone()),
+            Err(e) => fehler.push(format!("{id}: {e}")),
+        }
+    }
+    (geloescht, fehler)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
     if run_id.is_empty()
@@ -690,6 +708,36 @@ mod loeschen_tests {
 
         assert!(!basis.join("2026-12-19_12-00-00").exists());
         assert!(basis.join("2026-12-19_13-00-00").exists(), "der andere Lauf bleibt");
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    /// Ein gesperrter oder fehlender Lauf darf die anderen nicht
+    /// aufhalten -- sonst bleibt beim Loeschen einer Auswahl der Rest
+    /// unangetastet liegen.
+    #[test]
+    fn ein_fehlschlag_haelt_die_anderen_nicht_auf() {
+        let basis = tempbasis("mehrere");
+        for t in ["12-00-00", "13-00-00", "14-00-00"] {
+            fs::create_dir_all(basis.join(format!("2026-12-19_{t}"))).unwrap();
+        }
+        let ids = vec![
+            "2026-12-19_12-00-00".to_string(),
+            "gibt-es-nicht".to_string(),
+            "2026-12-19_14-00-00".to_string(),
+        ];
+
+        let (geloescht, fehler) = delete_runs(&basis, &ids);
+
+        assert_eq!(geloescht.len(), 2, "die beiden echten Laeufe sind weg");
+        assert!(!geloescht.contains(&"gibt-es-nicht".to_string()));
+        assert_eq!(fehler.len(), 1, "einer bleibt als Fehler uebrig");
+        assert!(fehler[0].starts_with("gibt-es-nicht"), "{:?}", fehler);
+        assert!(!basis.join("2026-12-19_12-00-00").exists());
+        assert!(!basis.join("2026-12-19_14-00-00").exists());
+        assert!(
+            basis.join("2026-12-19_13-00-00").exists(),
+            "was nicht in der Auswahl war, bleibt"
+        );
         let _ = fs::remove_dir_all(&basis);
     }
 
