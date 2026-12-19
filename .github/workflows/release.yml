@@ -1,0 +1,132 @@
+# Baut ISDT Studio fuer Linux, macOS und Windows und haengt die Dateien
+# an das Release des jeweiligen Versionsschilds.
+#
+# Zwei Dinge sind hier Absicht:
+#
+# 1. Es werden ausschliesslich Aktionen von GitHub selbst benutzt
+#    (actions/checkout, actions/cache). Alles andere laeuft ueber `gh`,
+#    das auf jedem Laufrechner schon da ist. Eine fremde Aktion koennte
+#    bei einer Aktualisierung Code einschleusen, der Zugang zum
+#    Repository hat -- das ist es nicht wert.
+#
+# 2. RUSTFLAGS schreibt Baupfade um. Auf einem Laufrechner steht dort
+#    zwar nur /home/runner, aber die Gewohnheit gehoert in jede
+#    Baurichtlinie: in einer Datei, die weitergegeben wird, haben Pfade
+#    vom Bauen nichts verloren. Ein Pruefschritt laesst den Bau
+#    scheitern, falls doch einer durchrutscht.
+
+name: Release bauen
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Versionsschild, an das die Dateien gehaengt werden (z. B. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  bauen:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-latest
+            datei: isdt-studio-linux-x86_64
+          - name: macOS universal
+            os: macos-latest
+            datei: isdt-studio-macos-universal
+          - name: Windows x86_64
+            os: windows-latest
+            datei: isdt-studio-windows-x86_64.exe
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versionsschild bestimmen
+        shell: bash
+        run: echo "TAG=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_ENV"
+
+      - name: Abhaengigkeiten fuer Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev pkg-config
+
+      - name: Beide Zielplattformen fuer macOS
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+
+      - name: Zwischenspeicher
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Bauen
+        shell: bash
+        run: |
+          # Keine Baupfade in der fertigen Datei.
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/src"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cargo build --release --target x86_64-apple-darwin
+            cargo build --release --target aarch64-apple-darwin
+            lipo -create -output "${{ matrix.datei }}" \
+              target/x86_64-apple-darwin/release/isdt-studio \
+              target/aarch64-apple-darwin/release/isdt-studio
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            cargo build --release
+            cp target/release/isdt-studio.exe "${{ matrix.datei }}"
+          else
+            cargo build --release
+            cp target/release/isdt-studio "${{ matrix.datei }}"
+          fi
+
+      - name: Keine fremden Pfade in der Datei
+        shell: bash
+        run: |
+          # Faellt der Bau hier durch, steht ein Pfad vom Laufrechner in
+          # der Datei. Dann stimmt etwas an der Umschreibung nicht.
+          treffer=$(strings "${{ matrix.datei }}" 2>/dev/null \
+            | grep -ciE '/home/runner|/Users/runner|C:\\Users\\runneradmin' || true)
+          if [ "$treffer" != "0" ]; then
+            echo "FEHLER: $treffer Pfade vom Laufrechner in der Datei."
+            strings "${{ matrix.datei }}" | grep -iE '/home/runner|/Users/runner' | head -5
+            exit 1
+          fi
+          echo "Sauber: keine Pfade vom Laufrechner."
+
+      - name: Pruefsumme
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            shasum -a 256 "${{ matrix.datei }}" > "${{ matrix.datei }}.sha256"
+          else
+            sha256sum "${{ matrix.datei }}" > "${{ matrix.datei }}.sha256"
+          fi
+          cat "${{ matrix.datei }}.sha256"
+
+      - name: An das Release haengen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Release anlegen, falls es das Schild noch nicht als Release
+          # gibt -- dann als Entwurf, damit nichts ungeprueft erscheint.
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --draft --title "$TAG" --notes "Noch ohne Beschreibung."
+          gh release upload "$TAG" \
+            "${{ matrix.datei }}" "${{ matrix.datei }}.sha256" --clobber
