@@ -6,7 +6,7 @@
 
 **Deutsch** · [English](#isdt-studio-1)
 
-<a href="LICENSE.md"><img src="https://polyformproject.org/polyform-logo.png" alt="PolyForm" width="220"></a>
+<a href="LICENSE.md"><img src="bilder/polyform-logo.png" alt="PolyForm" width="220"></a>
 
 **Lizenz: [PolyForm Noncommercial 1.0.0](LICENSE.md)** — frei nutzbar, nur nicht kommerziell
 
@@ -459,6 +459,11 @@ Required Notice: Copyright 2026 BlushTTV (https://github.com/BlushTTV/isdt-studi
 
 Diese Zeile ist die Namensnennung: sie muss bei jeder Weitergabe mitgehen.
 
+Das PolyForm-Logo im Kopf dieser Seite gehört dem PolyForm Project Inc. Es
+steht hier nur als Verweis auf deren Lizenz; der weiße Hintergrund wurde
+entfernt, damit es auf hellem wie dunklem Thema passt. Es gehört nicht zu
+diesem Programm und fällt nicht unter dessen Lizenz.
+
 > **Das ist nicht „Open Source"** im Sinn der OSI-Definition, weil kommerzielle
 > Nutzung ausgeschlossen ist. Das ist so gewollt. Nur sollte niemand das
 > Projekt für quelloffen im üblichen Sinn halten — der Quelltext ist einsehbar
@@ -535,7 +540,7 @@ Inhabern.
 
 [Deutsch](#isdt-studio) · **English**
 
-<a href="LICENSE.md"><img src="https://polyformproject.org/polyform-logo.png" alt="PolyForm" width="220"></a>
+<a href="LICENSE.md"><img src="bilder/polyform-logo.png" alt="PolyForm" width="220"></a>
 
 **Licence: [PolyForm Noncommercial 1.0.0](LICENSE.md)** — free to use, just not commercially
 
@@ -986,6 +991,11 @@ That line is the attribution: it has to travel with every copy.
 > commercial use is excluded. That is intentional. Nobody should take the
 > project for open source in the usual sense, though — the source can be read
 > and changed, but its use is restricted.
+
+The PolyForm logo at the top of this page belongs to PolyForm Project Inc. It
+appears here only as a link to their licence; the white background was removed
+so it suits both the light and the dark theme. It is not part of this program
+and is not covered by its licence.
 
 ---
 
