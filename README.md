@@ -6,8 +6,11 @@
 
 **Deutsch** · [English](#isdt-studio-1)
 
+<a href="LICENSE.md"><img src="https://polyformproject.org/polyform-logo.png" alt="PolyForm" width="220"></a>
+
+**Lizenz: [PolyForm Noncommercial 1.0.0](LICENSE.md)** — frei nutzbar, nur nicht kommerziell
+
 [![Fragen? Komm auf Discord](https://img.shields.io/badge/Discord-Fragen%20und%20Austausch-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
-[![Lizenz: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/Lizenz-PolyForm%20Noncommercial%201.0.0-1f6feb?style=for-the-badge)](LICENSE.md)
 
 </div>
 
@@ -532,8 +535,11 @@ Inhabern.
 
 [Deutsch](#isdt-studio) · **English**
 
+<a href="LICENSE.md"><img src="https://polyformproject.org/polyform-logo.png" alt="PolyForm" width="220"></a>
+
+**Licence: [PolyForm Noncommercial 1.0.0](LICENSE.md)** — free to use, just not commercially
+
 [![Questions? Join on Discord](https://img.shields.io/badge/Discord-Questions%20and%20discussion-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/sW4CYXz8QA)
-[![Licence: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/Licence-PolyForm%20Noncommercial%201.0.0-1f6feb?style=for-the-badge)](LICENSE.md)
 
 </div>
 
