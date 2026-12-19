@@ -2,7 +2,18 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// Auf dem Rechner die Systemuhr, im Browser die Uhr der Seite.
+// `std::time::Instant::now()` bricht auf wasm32-unknown-unknown mit
+// "time not implemented on this platform" ab -- es gibt dort keine
+// Uhr, die Rust von sich aus ansprechen koennte. web-time liefert
+// dieselbe Schnittstelle ueber performance.now() und kommt ohnehin
+// schon mit eframe mit.
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use egui_plot::{Legend, Line, Plot, PlotPoints};

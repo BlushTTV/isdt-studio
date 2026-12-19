@@ -31,6 +31,8 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Document", "Window", "Element", "HtmlCanvasElement"] }
 console_error_panic_hook = "0.1"
+# Ersatz fuer std::time::Instant, das es im Browser nicht gibt.
+web-time = "1"
 
 [profile.release]
 # Kleineres Programm: ueber Kistengrenzen hinweg optimieren, keine
