@@ -4036,8 +4036,8 @@ fn load_curves(base: &PathBuf, run_id: &str) -> Vec<(u8, Vec<[f64; 4]>)> {
     let Some(header) = lines.next() else {
         return Vec::new();
     };
-    let cols: Vec<&str> = header.split(';').collect();
-    let idx = |name: &str| cols.iter().position(|c| *c == name);
+    let cols = export::csv_zerlegen(header);
+    let idx = |name: &str| cols.iter().position(|c| c == name);
     let (Some(i_slot), Some(i_t), Some(i_u), Some(i_mah), Some(i_mwh), Some(i_i)) = (
         idx("schacht"),
         idx("t_s"),
@@ -4052,22 +4052,26 @@ fn load_curves(base: &PathBuf, run_id: &str) -> Vec<(u8, Vec<[f64; 4]>)> {
 
     let mut by_slot: std::collections::BTreeMap<u8, Vec<[f64; 4]>> = Default::default();
     for line in lines {
-        let f: Vec<&str> = line.split(';').collect();
+        // Zerlegen und Zahlenlesen gehen ueber export: dort stehen
+        // dieselben Regeln, nach denen geschrieben wurde. Vorher stand
+        // hier split(';') und parse::<f64>() -- das stolperte ueber
+        // maskierte Felder und ueber das Dezimalkomma.
+        let f = export::csv_zerlegen(line);
         if f.len() <= need {
             continue;
         }
-        let Ok(cur) = f[i_i].parse::<f64>() else {
+        let Some(cur) = export::zahl(&f[i_i]) else {
             continue;
         };
         if cur.abs() < 0.02 {
             continue;
         }
-        let (Ok(slot), Ok(t), Ok(u), Ok(mah), Ok(mwh)) = (
-            f[i_slot].parse::<u8>(),
-            f[i_t].parse::<f64>(),
-            f[i_u].parse::<f64>(),
-            f[i_mah].parse::<f64>(),
-            f[i_mwh].parse::<f64>(),
+        let (Ok(slot), Some(t), Some(u), Some(mah), Some(mwh)) = (
+            f[i_slot].trim().parse::<u8>(),
+            export::zahl(&f[i_t]),
+            export::zahl(&f[i_u]),
+            export::zahl(&f[i_mah]),
+            export::zahl(&f[i_mwh]),
         ) else {
             continue;
         };

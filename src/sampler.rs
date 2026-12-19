@@ -68,6 +68,15 @@ pub const MAX_SWEEP: Duration = Duration::from_millis(5000);
 /// nichts integriert, der Messwert bleibt davon also unberuehrt.
 const FINISH_AFTER: Duration = Duration::from_secs(4);
 
+/// Ab welcher Zeitluecke zwischen zwei Messpunkten gegengeprueft wird,
+/// ob das Geraet ueberhaupt lief.
+///
+/// Das Geraet erneuert seine Werte etwa im Sekundentakt; in einem
+/// echten Lauf ueber sieben Stunden war die groesste Luecke 1,2 s.
+/// 5 s liegt weit darueber und greift damit nur bei echten
+/// Aussetzern, nicht im Normalbetrieb.
+const GAP_S: f64 = 5.0;
+
 /// Zustand eines Schachts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -120,6 +129,13 @@ pub struct SlotState {
     pub results: Vec<SlotResult>,
     /// Wie oft sich der Messwert geaendert hat.
     pub updates: u64,
+    /// Die zuletzt gemeldete Laufzeit des Geraets, fuer Messluecken.
+    pub last_dev_time_s: Option<u32>,
+    /// Sekunden, die bei der Integration uebersprungen wurden.
+    ///
+    /// Nur dann groesser 0, wenn die Uhr eine Luecke zeigt, die
+    /// Laufzeit des Geraets aber nicht -- das Geraet stand also still.
+    pub skipped_s: f64,
     /// Ob der laufende Durchgang eine Entladung ist.
     pub discharging: bool,
 
@@ -149,6 +165,8 @@ impl SlotState {
             dev_energy_mwh: 0,
             results: Vec::new(),
             updates: 0,
+            last_dev_time_s: None,
+            skipped_s: 0.0,
             discharging: false,
             t0: None,
             inactive_since: None,
@@ -199,7 +217,34 @@ impl SlotState {
         };
 
         if let Some(prev) = self.samples.last() {
-            let dt_h = (new.t_s - prev.t_s) / 3600.0;
+            let dt_uhr = new.t_s - prev.t_s;
+            // Ueber eine Luecke hinweg einfach weiterzurechnen erfindet
+            // Kapazitaet, wenn das Geraet in der Zeit gar nicht lief --
+            // etwa nach einem Ruhezustand des Rechners. Sie zu
+            // verwerfen verliert dagegen echte Ladung, wenn nur unsere
+            // Abfrage haengenblieb und das Geraet weiterentlud.
+            //
+            // Das Geraet meldet seine eigene Laufzeit mit, und die
+            // unterscheidet beide Faelle: ueber 109 915 Messintervalle
+            // eines echten Laufs lief sie ausnahmslos mit der Uhr mit
+            // (groesste Luecke dort 1,2 s). Bei einer echten Luecke
+            // zaehlt deshalb die kleinere der beiden Zeiten.
+            // Beide Zeiten muessen groesser null sein: meldet ein
+            // Geraet gar keine Laufzeit, bleibt es bei der Uhr. Sonst
+            // wuerde dort jede Luecke verworfen, und am Ende stuende
+            // eine zu kleine Zahl, die richtig aussieht.
+            let dt_s = match (self.last_dev_time_s, dt_uhr > GAP_S) {
+                (Some(vorher), true)
+                    if vorher > 0 && m.device_time_s > 0 && m.device_time_s >= vorher =>
+                {
+                    let dt_geraet = f64::from(m.device_time_s - vorher);
+                    let genommen = dt_uhr.min(dt_geraet);
+                    self.skipped_s += dt_uhr - genommen;
+                    genommen
+                }
+                _ => dt_uhr,
+            };
+            let dt_h = dt_s / 3600.0;
             if dt_h > 0.0 {
                 let i_avg_ma = (prev.i_a + new.i_a) / 2.0 * 1000.0;
                 let p_avg_mw = (prev.u_v * prev.i_a + new.u_v * new.i_a) / 2.0 * 1000.0;
@@ -217,12 +262,27 @@ impl SlotState {
             mwh: self.mwh,
         });
 
+        self.last_dev_time_s = Some(m.device_time_s);
         if m.capacity_raw != 0 {
             self.dev_capacity_mah = m.capacity_raw;
         }
         if m.energy_mwh != 0 {
             self.dev_energy_mwh = m.energy_mwh;
         }
+    }
+
+    /// Zusatz fuers Protokoll, wenn Zeit uebersprungen wurde.
+    ///
+    /// Stillschweigend weniger zu zaehlen waere schlimmer als zu viel:
+    /// die Zahl saehe richtig aus. Darum steht es in der Zeile.
+    fn luecken_hinweis(&self) -> String {
+        if self.skipped_s < 1.0 {
+            return String::new();
+        }
+        format!(
+            " — Achtung: {:.0} s Messlücke nicht mitgerechnet, das Gerät lief in der Zeit nicht",
+            self.skipped_s
+        )
     }
 
     /// Schliesst den Durchgang ab. Gibt zurueck, ob ein Ergebnis
@@ -712,10 +772,11 @@ fn process_readings(
                         slot.finish(format!("Gerät schaltete auf {auf} um"), cutoffs, min_run_mah);
                     messages.push(if gezaehlt {
                         format!(
-                            "Schacht {} fertig: {:.0} mAh / {:.0} mWh — Gerät schaltete auf {auf} um",
+                            "Schacht {} fertig: {:.0} mAh / {:.0} mWh — Gerät schaltete auf {auf} um{}",
                             ch + 1,
                             slot.mah,
-                            slot.mwh
+                            slot.mwh,
+                            slot.luecken_hinweis()
                         )
                     } else {
                         format!(
@@ -761,10 +822,11 @@ fn process_readings(
                         );
                         messages.push(if gezaehlt {
                             format!(
-                                "Schacht {} fertig: {:.0} mAh / {:.0} mWh",
+                                "Schacht {} fertig: {:.0} mAh / {:.0} mWh{}",
                                 ch + 1,
                                 slot.mah,
-                                slot.mwh
+                                slot.mwh,
+                                slot.luecken_hinweis()
                             )
                         } else {
                             format!(
@@ -870,6 +932,32 @@ fn save_report(state: &Arc<Mutex<AppState>>, writer: &Option<RunWriter>) {
     let _ = crate::export::write_report(&dir, &report, comma);
 }
 
+/// Eine Laufkennung, unter der noch nichts liegt.
+///
+/// Die Kennung ist der Zeitstempel auf die Sekunde. Werden zwei
+/// Aufzeichnungen in derselben Sekunde begonnen -- von Hand schnell
+/// hintereinander, oder weil die Automatik gleich wieder anspringt --,
+/// zeigen beide auf denselben Ordner, und die zweite loescht die
+/// Messwerte der ersten: `File::create` kuerzt eine vorhandene Datei
+/// auf null. Deshalb wird hier weitergezaehlt, bis ein freier Name
+/// gefunden ist.
+#[cfg(not(target_arch = "wasm32"))]
+fn freie_kennung(base: &std::path::Path) -> String {
+    let stempel = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    if !base.join(&stempel).exists() {
+        return stempel;
+    }
+    for n in 2..100 {
+        let kandidat = format!("{stempel}_{n}");
+        if !base.join(&kandidat).exists() {
+            return kandidat;
+        }
+    }
+    // Hundert Laeufe in derselben Sekunde gibt es nicht; falls doch,
+    // lieber eine ungewoehnliche Kennung als eine ueberschriebene Datei.
+    format!("{stempel}_{}", Local::now().format("%f"))
+}
+
 /// Legt einen neuen Lauf an.
 ///
 /// `automatic` steuert nur, was im Protokoll steht. Laeuft schon einer,
@@ -885,11 +973,11 @@ fn start_run(
         stop_run(state, writer, automatic);
     }
 
-    let id = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     let (base, comma) = {
         let st = state.lock().unwrap();
         (st.runs_dir.clone(), st.decimal_comma)
     };
+    let id = freie_kennung(&base);
 
     match RunWriter::create(&base, &id, comma) {
         Ok(w) => {
@@ -1249,6 +1337,18 @@ mod tests {
         m
     }
 
+    /// Wie [`metrics`], aber mit mitlaufender Geraetelaufzeit.
+    ///
+    /// Ein echtes Geraet zaehlt seine Laufzeit hoch; die Vorlage oben
+    /// liefert immer dieselbe Zahl. Wo ein Test ueber eine groessere
+    /// Zeitluecke integriert, muss sie mitwandern, sonst liest der
+    /// Waechter in `integrate` das zu Recht als stillstehendes Geraet.
+    fn metrics_t(u_v: f64, i_a: f64, dev_t_s: u32) -> Metrics {
+        let mut m = metrics(u_v, i_a);
+        m.device_time_s = dev_t_s;
+        m
+    }
+
     fn state() -> AppState {
         AppState::new(PathBuf::from("."))
     }
@@ -1272,10 +1372,10 @@ mod tests {
     fn integration_ueber_eine_stunde_ergibt_den_strom_in_mah() {
         let mut s = SlotState::new(0);
         let t0 = Instant::now();
-        s.begin(&metrics(1.5, -0.2), t0);
-        s.integrate(&metrics(1.5, -0.2), t0);
+        s.begin(&metrics_t(1.5, -0.2, 0), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 0), t0);
         // Eine Stunde bei 0,2 A sind 200 mAh und bei 1,5 V 300 mWh.
-        s.integrate(&metrics(1.5, -0.2), t0 + Duration::from_secs(3600));
+        s.integrate(&metrics_t(1.5, -0.2, 3600), t0 + Duration::from_secs(3600));
 
         assert!((s.mah - 200.0).abs() < 0.01, "mAh: {}", s.mah);
         assert!((s.mwh - 300.0).abs() < 0.01, "mWh: {}", s.mwh);
@@ -1294,12 +1394,84 @@ mod tests {
     }
 
     #[test]
+    fn zwei_laeufe_in_derselben_sekunde_teilen_sich_keinen_ordner() {
+        // Sonst kuerzt File::create die messwerte.csv des ersten Laufs
+        // auf null, und seine Messung ist weg.
+        let basis = std::env::temp_dir().join("isdt-test-kennung");
+        let _ = std::fs::remove_dir_all(&basis);
+        std::fs::create_dir_all(&basis).unwrap();
+
+        let erste = freie_kennung(&basis);
+        std::fs::create_dir_all(basis.join(&erste)).unwrap();
+        let zweite = freie_kennung(&basis);
+        std::fs::create_dir_all(basis.join(&zweite)).unwrap();
+        let dritte = freie_kennung(&basis);
+
+        assert_ne!(erste, zweite);
+        assert_ne!(zweite, dritte);
+        assert_ne!(erste, dritte);
+        assert!(zweite.starts_with(&erste), "{zweite} soll auf {erste} aufbauen");
+        let _ = std::fs::remove_dir_all(&basis);
+    }
+
+    #[test]
+    fn eine_luecke_mit_laufendem_geraet_zaehlt_voll() {
+        // Unsere Abfrage haengt zehn Minuten, das Geraet entlaedt
+        // weiter -- seine Laufzeit waechst mit. Die Ladung ist echt
+        // geflossen und gehoert gezaehlt.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.5, -0.2, 0), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 0), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 600), t0 + Duration::from_secs(600));
+
+        // Zehn Minuten bei 0,2 A sind 33,3 mAh.
+        assert!((s.mah - 33.333).abs() < 0.01, "mAh: {}", s.mah);
+        assert_eq!(s.skipped_s, 0.0);
+    }
+
+    #[test]
+    fn eine_luecke_mit_stehendem_geraet_zaehlt_nicht() {
+        // Der Rechner schlief zehn Minuten, das Geraet stand mit ihm:
+        // seine Laufzeit blieb stehen. Wuerde hier weitergerechnet,
+        // stuenden 33 mAh in der Datei, die nie geflossen sind.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.5, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 100), t0 + Duration::from_secs(600));
+
+        assert_eq!(s.mah, 0.0, "nichts erfinden");
+        assert!((s.skipped_s - 600.0).abs() < 0.01, "{}", s.skipped_s);
+        assert!(
+            s.luecken_hinweis().contains("600 s Messlücke"),
+            "{}",
+            s.luecken_hinweis()
+        );
+    }
+
+    #[test]
+    fn kleine_luecken_bleiben_unberuehrt() {
+        // Der Normalfall: das Geraet meldet etwa im Sekundentakt, und
+        // seine Laufzeit ist nur sekundengenau. Dort darf der Waechter
+        // nicht eingreifen, sonst verschwinden staendig Bruchteile.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.5, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 100), t0 + Duration::from_secs(4));
+
+        assert!(s.mah > 0.0, "vier Sekunden gehoeren gezaehlt");
+        assert_eq!(s.skipped_s, 0.0);
+    }
+
+    #[test]
     fn ein_abschluss_sperrt_den_schacht_gegen_den_reststrom() {
         let mut s = SlotState::new(0);
         let t0 = Instant::now();
-        s.begin(&metrics(1.5, -0.2), t0);
-        s.integrate(&metrics(1.5, -0.2), t0);
-        s.integrate(&metrics(0.9, -0.2), t0 + Duration::from_secs(3600));
+        s.begin(&metrics_t(1.5, -0.2, 0), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 0), t0);
+        s.integrate(&metrics_t(0.9, -0.2, 3600), t0 + Duration::from_secs(3600));
         s.finish("Test".into(), &[0.90], 0.0);
 
         assert_eq!(s.phase, Phase::Done);
@@ -1315,17 +1487,17 @@ mod tests {
         let mut s = SlotState::new(0);
         let t0 = Instant::now();
 
-        s.begin(&metrics(1.5, -0.2), t0);
-        s.integrate(&metrics(1.5, -0.2), t0);
-        s.integrate(&metrics(0.9, -0.2), t0 + Duration::from_secs(3600));
+        s.begin(&metrics_t(1.5, -0.2, 0), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 0), t0);
+        s.integrate(&metrics_t(0.9, -0.2, 3600), t0 + Duration::from_secs(3600));
         s.finish("Entladen beendet".into(), &[0.90], 0.0);
 
         // Das Geraet schaltet aufs Laden um: neuer Durchgang, alter bleibt.
         s.armed = true;
         let t1 = t0 + Duration::from_secs(3700);
-        s.begin(&metrics(1.2, 0.5), t1);
-        s.integrate(&metrics(1.2, 0.5), t1);
-        s.integrate(&metrics(1.45, 0.5), t1 + Duration::from_secs(3600));
+        s.begin(&metrics_t(1.2, 0.5, 0), t1);
+        s.integrate(&metrics_t(1.2, 0.5, 0), t1);
+        s.integrate(&metrics_t(1.45, 0.5, 3600), t1 + Duration::from_secs(3600));
         s.finish("Laden beendet".into(), &[0.90], 0.0);
 
         assert_eq!(s.results.len(), 2);

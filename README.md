@@ -302,6 +302,12 @@ F = 0,9103  ->  19.12. passt,  18.12. um −2 daneben
 > ist **keine Konstante auf vier Stellen**: zwischen den Läufen schwankt das
 > Verhältnis um etwa 0,1 %.
 
+Zwei Einschränkungen gehören dazu. Alle Zahlen stammen von **einem einzigen
+C4 EVO** mit Firmware 2.0.0.3; ob ein anderes Exemplar genauso zählt, ist
+offen. Und es ist damit **nicht entschieden, welcher der beiden Werte der
+Wirklichkeit näher kommt** — beide stammen aus derselben Strommessung des
+Geräts. Das klärt nur ein Multimeter in Reihe.
+
 Eine frühere Fassung dieser Anleitung nannte hier **F = 0,9114** als exakte
 Konstante. Das war verfrüht: es passte zu den damaligen vier Läufen, deren
 Abschneidefenster noch breit genug waren. Zwei Entladungen über 2770 mAh
@@ -329,8 +335,9 @@ Spannungserholung, und die Zeit passt auf die Sekunde.
 
 Beides wird richtig dekodiert, auch bei doppeltem Strom. Damit steht fest: das
 Gerät zählt weniger, als sein eigener gemeldeter Strom hergibt. Für den
-Vergleich von Zellen untereinander ändert ein fester Faktor nichts an der
-Rangfolge.
+Vergleich von Zellen untereinander ändert das nichts an der Rangfolge: die
+Abweichung wirkt auf alle Zellen gleich, und ihre Schwankung von 0,1 % liegt
+weit unter den Unterschieden, um die es beim Vergleich geht.
 
 **Die Spannungsmessung ist extern geprüft.** Vier Zellen reihum in alle vier
 Schächte, jeweils mit einem Multimeter davor und danach gegengemessen — 16
@@ -850,6 +857,12 @@ F = 0.9103  ->  19 Dec fits,  18 Dec off by −2
 > The device reliably counts about **8.9 to 9.0 %** lower — across six runs
 > from 6.7 to 2770.5 mAh, at currents from 0.12 to 0.76 A. But it is **not a
 > constant to four digits**: between runs the ratio varies by some 0.1 %.
+
+Two caveats belong with that. Every figure comes from **one single C4 EVO**
+running firmware 2.0.0.3; whether another unit counts the same way is open.
+And it does **not** settle **which of the two values is closer to reality** —
+both derive from the same current measurement inside the device. Only a
+multimeter in series can decide that.
 
 An earlier version of this README gave **F = 0.9114** here as an exact
 constant. That was premature: it fitted the four runs available then, whose

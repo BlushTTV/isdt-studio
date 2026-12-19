@@ -118,17 +118,74 @@ pub fn decimal_comma(field: &str) -> String {
     }
 }
 
+/// Maskiert ein Feld, wenn es das Trennzeichen enthaelt.
+///
+/// Ohne das zerlegt ein Kuerzel wie `Varta;AAA` die Zeile in eine
+/// Spalte zu viel, und alles dahinter rutscht: die Spannung landet in
+/// der Stromspalte. Das Kuerzel tippt der Benutzer ein, ein Semikolon
+/// darin ist also jederzeit moeglich. Regel wie in RFC 4180: in
+/// Anfuehrungszeichen setzen, innenliegende verdoppeln.
+pub fn csv_feld(f: &str) -> String {
+    if f.contains(';') || f.contains('"') || f.contains('\n') || f.contains('\r') {
+        format!("\"{}\"", f.replace('"', "\"\""))
+    } else {
+        f.to_string()
+    }
+}
+
+/// Zerlegt eine CSV-Zeile und achtet dabei auf Anfuehrungszeichen.
+///
+/// Das Gegenstueck zu [`csv_feld`]. Ein schlichtes `split(';')` wuerde
+/// ein maskiertes Feld wieder auseinanderreissen.
+pub fn csv_zerlegen(zeile: &str) -> Vec<String> {
+    let mut felder = Vec::new();
+    let mut feld = String::new();
+    let mut in_zitat = false;
+    let mut zeichen = zeile.chars().peekable();
+    while let Some(c) = zeichen.next() {
+        match c {
+            '"' if in_zitat => {
+                // Zwei hintereinander sind ein echtes Anfuehrungszeichen.
+                if zeichen.peek() == Some(&'"') {
+                    zeichen.next();
+                    feld.push('"');
+                } else {
+                    in_zitat = false;
+                }
+            }
+            '"' if feld.is_empty() => in_zitat = true,
+            ';' if !in_zitat => felder.push(std::mem::take(&mut feld)),
+            _ => feld.push(c),
+        }
+    }
+    felder.push(feld);
+    felder
+}
+
+/// Liest eine Zahl, mit Punkt oder Komma als Dezimaltrenner.
+///
+/// Geschrieben wird auf Wunsch mit Komma; gelesen wurde bisher nur mit
+/// Punkt. Wer das Komma eingeschaltet hatte, bekam im Vergleich leere
+/// Kurven, weil jeder Messpunkt beim Einlesen durchfiel.
+pub fn zahl(s: &str) -> Option<f64> {
+    let s = s.trim();
+    if s.contains(',') {
+        s.replace(',', ".").parse().ok()
+    } else {
+        s.parse().ok()
+    }
+}
+
 /// Setzt eine Zeile zusammen, auf Wunsch mit Dezimalkomma.
 fn join_row(fields: &[String], comma: bool) -> String {
-    if comma {
-        fields
-            .iter()
-            .map(|f| decimal_comma(f))
-            .collect::<Vec<_>>()
-            .join(";")
-    } else {
-        fields.join(";")
-    }
+    fields
+        .iter()
+        .map(|f| {
+            let f = if comma { decimal_comma(f) } else { f.clone() };
+            csv_feld(&f)
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 pub struct RunWriter {
@@ -508,6 +565,67 @@ pub fn load_report(base: &Path, run_id: &str) -> Result<RunReport> {
     let text = fs::read_to_string(&path)
         .with_context(|| format!("{} liess sich nicht lesen", pfad_kurz(&path)))?;
     serde_json::from_str(&text).context("ergebnisse.json ist beschaedigt")
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::*;
+
+    #[test]
+    fn semikolon_im_kuerzel_zerlegt_die_zeile_nicht() {
+        // Vorher zerriss "Varta;AAA" die Zeile in eine Spalte zu viel,
+        // und alles dahinter rutschte um eins.
+        let zeile = join_row(
+            &["Varta;AAA".into(), "1".into(), "1.234".into()],
+            false,
+        );
+        let f = csv_zerlegen(&zeile);
+        assert_eq!(f.len(), 3, "Zeile: {zeile}");
+        assert_eq!(f[0], "Varta;AAA");
+        assert_eq!(f[2], "1.234");
+    }
+
+    #[test]
+    fn anfuehrungszeichen_im_kuerzel_ueberleben() {
+        let zeile = join_row(&[r#"Zelle "A""#.into(), "2".into()], false);
+        let f = csv_zerlegen(&zeile);
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[0], r#"Zelle "A""#);
+    }
+
+    #[test]
+    fn zeilenumbruch_im_kuerzel_bleibt_ein_feld() {
+        let zeile = join_row(&["oben\nunten".into(), "3".into()], false);
+        assert_eq!(csv_zerlegen(&zeile).len(), 2);
+    }
+
+    #[test]
+    fn dezimalkomma_laesst_sich_wieder_lesen() {
+        // Der Fehler, der die Vergleichskurven leer liess: geschrieben
+        // mit Komma, gelesen mit parse::<f64>() -- jeder Punkt fiel durch.
+        let zeile = join_row(&["1".into(), "0.792".into(), "-1.5".into()], true);
+        assert!(zeile.contains("0,792"), "Zeile: {zeile}");
+        let f = csv_zerlegen(&zeile);
+        assert_eq!(zahl(&f[1]), Some(0.792));
+        assert_eq!(zahl(&f[2]), Some(-1.5));
+    }
+
+    #[test]
+    fn zahl_liest_beide_schreibweisen() {
+        assert_eq!(zahl("0.792"), Some(0.792));
+        assert_eq!(zahl("0,792"), Some(0.792));
+        assert_eq!(zahl(" 12 "), Some(12.0));
+        assert_eq!(zahl("keine"), None);
+        assert_eq!(zahl(""), None);
+    }
+
+    #[test]
+    fn gewoehnliche_zeilen_bleiben_unveraendert() {
+        // Maskiert wird nur, wo noetig: alte Dateien und fremde
+        // Werkzeuge sollen nichts Neues zu sehen bekommen.
+        let zeile = join_row(&["GG".into(), "1".into(), "1.234".into()], false);
+        assert_eq!(zeile, "GG;1;1.234");
+    }
 }
 
 #[cfg(test)]
