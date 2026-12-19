@@ -27,7 +27,10 @@ ein Browser werden nicht gebraucht. Entwickelt und geprüft am **ISDT C4 EVO**
 | **Automatik** | Die Aufzeichnung startet, sobald irgendwo Strom fließt, und endet, wenn keiner mehr fließt |
 | **Auswertung** | Zusätzlich zur tatsächlichen Entnahme das Ergebnis gegen frei wählbare Schwellen, etwa 1,00 / 0,90 / 0,80 V |
 | **Export** | Je Lauf CSV und JSON, wahlweise mit Dezimalkomma für deutsches Excel; Tabellen per Klick in die Zwischenablage |
-| **Vergleich** | Mehrere gespeicherte Läufe auswählen und ihre Kurven übereinanderlegen |
+| **Vergleich** | Seitenleiste mit allen Läufen nach Tag geordnet, durchsuchbar; mehrere auswählen und ihre Kurven übereinanderlegen, Läufe löschen |
+| **Auswertung je Kürzel** | Über die gewählten Läufe: Anzahl, Mittelwert, Streuung, schwächster und stärkster Durchgang — zwei Zellsorten unterscheiden sich erst, wenn ihre Mittel weiter auseinanderliegen als die Streuungen breit sind |
+| **Nachtragen** | Kürzel und Notiz lassen sich nach einem Lauf noch ändern; ein vergessenes Kürzel ist nicht mehr endgültig |
+| **Touch-Modus** | Umschaltbar für einen Bildschirm, der mit dem Finger bedient wird: größere Trefferflächen und Zahlen, breitere Bildlaufleisten, und Erklärungen erscheinen beim Antippen statt beim Zeigen mit der Maus |
 
 Ein Durchgang endet, **wenn das Ladegerät selbst umschaltet** — nicht bei einer
 Spannung. Was entladen oder geladen wird, wird am Gerät eingestellt; das
@@ -543,7 +546,10 @@ firmware 2.0.0.3). The interface and all program output are in German.
 | **Automation** | Recording starts as soon as current flows anywhere and ends once none does |
 | **Evaluation** | Besides the amount actually drawn, the result against freely chosen thresholds such as 1.00 / 0.90 / 0.80 V |
 | **Export** | CSV and JSON per run, optionally with a decimal comma for German Excel; tables to the clipboard with one click |
-| **Comparison** | Select several stored runs and overlay their curves |
+| **Comparison** | A sidebar listing every run grouped by day and searchable; select several, overlay their curves, delete runs |
+| **Summary per label** | Across the selected runs: count, mean, spread, weakest and strongest discharge — two kinds of cell only differ once their means lie further apart than the spreads are wide |
+| **Filling in later** | Labels and notes can still be changed after a run; a forgotten label is no longer final |
+| **Touch mode** | A switch for a screen operated by finger: larger hit areas and numbers, wider scrollbars, and explanations appear on tap instead of on hover |
 
 A run ends **when the charger itself switches over** — not at a voltage. What
 is discharged or charged is set on the device; the program only writes it down
