@@ -288,6 +288,17 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
 }
 
 /// Listet die gespeicherten Laeufe, neueste zuerst.
+///
+/// Im Browser gibt es kein Dateisystem; dort kommen die fest
+/// eingebauten Demo-Laeufe. Weil `run_overview` nur ueber diese
+/// Funktion und `load_report` geht, stimmt die Uebersicht damit von
+/// selbst -- die Ansicht musste nicht angefasst werden.
+#[cfg(target_arch = "wasm32")]
+pub fn list_runs(_base: &Path) -> Vec<String> {
+    crate::demo::lauf_kennungen()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn list_runs(base: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(base) else {
         return Vec::new();
@@ -420,6 +431,18 @@ pub fn run_overview(base: &Path) -> Vec<RunKurz> {
 /// dem Entladen von selbst auf Laden umschaltet. Nach Schachtnummer
 /// zugeordnet bekaemen beide dasselbe Kuerzel. Stellen, die nicht
 /// genannt sind, bleiben unveraendert.
+#[cfg(target_arch = "wasm32")]
+pub fn rename_run(
+    _base: &Path,
+    _run_id: &str,
+    _labels: &[(usize, String)],
+    _note: Option<&str>,
+    _comma: bool,
+) -> Result<()> {
+    anyhow::bail!("Die Demo im Browser kann nichts ändern: die Läufe sind fest eingebaut.")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn rename_run(
     base: &Path,
     run_id: &str,
@@ -446,6 +469,12 @@ pub fn rename_run(
 /// am Ende in `remove_dir_all` landet, wird geprueft und nicht geglaubt:
 /// keine Trennzeichen, kein `..`, kein leerer Name, und der fertige Pfad
 /// muss unterhalb des Datenordners liegen.
+#[cfg(target_arch = "wasm32")]
+pub fn delete_run(_base: &Path, _run_id: &str) -> Result<()> {
+    anyhow::bail!("Die Demo im Browser kann nichts löschen: die Läufe sind fest eingebaut.")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
     if run_id.is_empty()
         || run_id.contains(['/', '\\', ':'])
@@ -468,6 +497,12 @@ pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
 }
 
 /// Laedt den Bericht eines gespeicherten Laufs.
+#[cfg(target_arch = "wasm32")]
+pub fn load_report(_base: &Path, run_id: &str) -> Result<RunReport> {
+    crate::demo::lauf_bericht(run_id)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_report(base: &Path, run_id: &str) -> Result<RunReport> {
     let path = base.join(run_id).join("ergebnisse.json");
     let text = fs::read_to_string(&path)

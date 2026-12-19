@@ -13,7 +13,8 @@
 //! Fortschritt treibt [`Sampler::tick`], das einmal je Bild aufgerufen
 //! wird -- einen Hintergrund-Thread gibt es im Browser nicht.
 
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Deserialize;
 
@@ -26,6 +27,59 @@ use crate::sampler::{AppState, Command, CurvePoint, Phase, SlotState};
 /// Eingebettet statt nachgeladen: so ist die Demo eine einzige Datei,
 /// die auch ohne zweiten Netzabruf sofort laeuft.
 const AUFZEICHNUNG: &str = include_str!("../demo/lauf.json");
+
+/// Abgeschlossene Laeufe fuer den Reiter "Vergleich".
+///
+/// Der Browser hat kein Dateisystem, dort liegt also nichts, was sich
+/// oeffnen liesse. Vier echte Laeufe von zwei Tagen sind deshalb fest
+/// eingebaut, samt ihren Kurven. Die Messungen sind unveraendert; nur
+/// die Kuerzel wurden nachtraeglich vergeben, damit die Auswertung je
+/// Kuerzel etwas zu gruppieren hat. Jeder Lauf sagt das in seiner
+/// Notiz.
+const LAEUFE: &str = include_str!("../demo/laeufe.json");
+
+#[derive(Deserialize)]
+struct DemoLauf {
+    report: crate::export::RunReport,
+    /// Je Schacht die Kurve: Sekunde, Volt, mAh, mWh -- dieselbe Form,
+    /// die `load_curves` sonst aus `messwerte.csv` liest.
+    kurven: BTreeMap<String, Vec<[f64; 4]>>,
+}
+
+/// Die eingebetteten Laeufe, einmal entpackt.
+fn laeufe() -> &'static BTreeMap<String, DemoLauf> {
+    static EINMAL: OnceLock<BTreeMap<String, DemoLauf>> = OnceLock::new();
+    EINMAL.get_or_init(|| serde_json::from_str(LAEUFE).unwrap_or_default())
+}
+
+/// Die Kennungen der eingebetteten Laeufe, neueste zuerst.
+pub fn lauf_kennungen() -> Vec<String> {
+    let mut v: Vec<String> = laeufe().keys().cloned().collect();
+    v.sort_by(|a, b| b.cmp(a));
+    v
+}
+
+/// Der Bericht eines eingebetteten Laufs.
+pub fn lauf_bericht(id: &str) -> anyhow::Result<crate::export::RunReport> {
+    laeufe()
+        .get(id)
+        .map(|l| l.report.clone())
+        .ok_or_else(|| anyhow::anyhow!("{id} gehoert nicht zur Demo"))
+}
+
+/// Die Kurven eines eingebetteten Laufs, je Schacht.
+pub fn lauf_kurven(id: &str) -> Vec<(u8, Vec<[f64; 4]>)> {
+    let Some(l) = laeufe().get(id) else {
+        return Vec::new();
+    };
+    let mut v: Vec<(u8, Vec<[f64; 4]>)> = l
+        .kurven
+        .iter()
+        .filter_map(|(s, k)| s.parse::<u8>().ok().map(|s| (s, k.clone())))
+        .collect();
+    v.sort_by_key(|(s, _)| *s);
+    v
+}
 
 /// Wie viel schneller die Demo laeuft als die Wirklichkeit.
 ///

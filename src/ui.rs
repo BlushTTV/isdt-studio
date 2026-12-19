@@ -2309,15 +2309,9 @@ impl App {
                 if self.run_list.is_empty() {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(if cfg!(target_arch = "wasm32") {
-                            "In der Demo gibt es keine gespeicherten Läufe: der \
-                             Browser hat kein Dateisystem. Im Programm auf dem \
-                             Rechner stehen hier alle Aufzeichnungen zum Vergleich."
-                        } else {
-                            "Noch keine gespeicherten Läufe."
-                        })
-                        .color(muted())
-                        .size(12.0),
+                        RichText::new("Noch keine gespeicherten Läufe.")
+                            .color(muted())
+                            .size(12.0),
                     );
                     return;
                 }
@@ -3889,6 +3883,13 @@ impl App {
 /// Gibt je Schacht eine Liste aus `[t_s, u_v, mah, mwh]` zurueck. Nur
 /// Punkte unter Last -- der Leerlauf davor und danach gehoert nicht zur
 /// Kurve.
+/// Im Browser liegen die Kurven der Demo-Laeufe fest im Programm.
+#[cfg(target_arch = "wasm32")]
+fn load_curves(_base: &PathBuf, run_id: &str) -> Vec<(u8, Vec<[f64; 4]>)> {
+    crate::demo::lauf_kurven(run_id)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn load_curves(base: &PathBuf, run_id: &str) -> Vec<(u8, Vec<[f64; 4]>)> {
     let path = base.join(run_id).join("messwerte.csv");
     let Ok(text) = std::fs::read_to_string(path) else {
