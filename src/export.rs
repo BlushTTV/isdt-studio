@@ -620,6 +620,24 @@ mod csv_tests {
     }
 
     #[test]
+    fn eine_echte_alte_zeile_wird_unveraendert_zerlegt() {
+        // Rueckwaertsgang: die Dateien, die es schon gibt, sind
+        // unmaskiert und mit Punkt geschrieben. Der neue Leser darf
+        // daran nichts anders machen als das alte split(';').
+        let zeile = "2026-12-18_11-42-44;2026-12-18T11:42:44.519;0.000;1;;6;entlädt;\
+                     Typ 4;AAA;1.418;-0.023;0.000;0.000;32.6;-31;0;0;1;26;25;;";
+        let f = csv_zerlegen(zeile);
+        let alt: Vec<&str> = zeile.split(';').collect();
+        assert_eq!(f.len(), alt.len(), "gleiche Spaltenzahl wie frueher");
+        assert_eq!(f, alt, "gleiche Felder wie frueher");
+        assert_eq!(zahl(&f[9]), Some(1.418));
+        assert_eq!(zahl(&f[10]), Some(-0.023));
+        // Das Kuerzel ist leer -- das muss ein leeres Feld bleiben und
+        // darf die Spalten nicht verschieben.
+        assert_eq!(f[4], "");
+    }
+
+    #[test]
     fn gewoehnliche_zeilen_bleiben_unveraendert() {
         // Maskiert wird nur, wo noetig: alte Dateien und fremde
         // Werkzeuge sollen nichts Neues zu sehen bekommen.
