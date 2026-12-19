@@ -144,10 +144,10 @@ impl RunWriter {
     pub fn create(base: &Path, run_id: &str, comma: bool) -> Result<Self> {
         let dir = base.join(run_id);
         fs::create_dir_all(&dir)
-            .with_context(|| format!("Ordner {} liess sich nicht anlegen", dir.display()))?;
+            .with_context(|| format!("Ordner {} liess sich nicht anlegen", pfad_kurz(&dir)))?;
         let path = dir.join("messwerte.csv");
         let file = File::create(&path)
-            .with_context(|| format!("{} liess sich nicht anlegen", path.display()))?;
+            .with_context(|| format!("{} liess sich nicht anlegen", pfad_kurz(&path)))?;
         let mut sink = BufWriter::new(file);
         writeln!(sink, "{}", SAMPLE_COLUMNS.join(";"))?;
         Ok(Self {
@@ -280,12 +280,214 @@ pub fn list_runs(base: &Path) -> Vec<String> {
     out
 }
 
+/// Kuerzt einen Pfad fuer die Anzeige.
+///
+/// In einer Meldung, die auf dem Bildschirm steht, hat der Heimatordner
+/// nichts verloren: er enthaelt den Benutzernamen. Wer ein Bildschirmfoto
+/// weitergibt -- in einem Fehlerbericht, in einem Forum --, gibt ihn sonst
+/// mit weiter, ohne es zu merken. Angezeigt wird deshalb nur der Teil ab
+/// dem Datenordner, mit der Umgebungsvariablen davor.
+pub fn pfad_kurz(p: &Path) -> String {
+    let voll = p.to_string_lossy().replace('\\', "/");
+
+    // Zuerst der Datenordner: daraus wird %APPDATA% bzw. ~.
+    let (marke, basis) = if cfg!(target_os = "windows") {
+        ("%APPDATA%", std::env::var_os("APPDATA"))
+    } else {
+        ("~", std::env::var_os("HOME"))
+    };
+    if let Some(b) = basis {
+        let b = b.to_string_lossy().replace('\\', "/");
+        if !b.is_empty() {
+            if let Some(rest) = voll.strip_prefix(&b) {
+                return format!("{marke}{}", rest.replace('/', std::path::MAIN_SEPARATOR_STR));
+            }
+        }
+    }
+
+    // Sonst wenigstens den Heimatordner selbst.
+    for schluessel in ["USERPROFILE", "HOME"] {
+        if let Some(h) = std::env::var_os(schluessel) {
+            let h = h.to_string_lossy().replace('\\', "/");
+            if !h.is_empty() {
+                if let Some(rest) = voll.strip_prefix(&h) {
+                    return format!("~{}", rest.replace('/', std::path::MAIN_SEPARATOR_STR));
+                }
+            }
+        }
+    }
+
+    // Liegt der Pfad ausserhalb, bleibt nur der Dateiname. Ein selbst
+    // gewaehltes Ausgabeziel kann genauso einen Namen enthalten.
+    p.file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "(Pfad)".to_string())
+}
+
+/// Was in der Liste der Laeufe ueber einen Lauf steht.
+#[derive(Clone, Debug)]
+pub struct RunKurz {
+    pub id: String,
+    /// Tag als `2026-12-19`, zum Gruppieren.
+    pub tag: String,
+    /// Uhrzeit als `12:40`.
+    pub zeit: String,
+    /// Wie viele Schaechte ein Ergebnis beigesteuert haben.
+    pub schaechte: usize,
+    pub mah_gesamt: f64,
+    pub notiz: String,
+    /// `false`, wenn `ergebnisse.json` fehlt oder unlesbar ist.
+    ///
+    /// Das passiert, wenn ein Lauf nie zu Ende kam -- etwa weil das
+    /// Programm dazwischen beendet wurde. Frueher stand dafuer eine rote
+    /// Fehlermeldung quer ueber der Ansicht; es ist aber kein Fehler,
+    /// sondern ein Zustand, und gehoert an den Lauf geschrieben.
+    pub vollstaendig: bool,
+}
+
+/// Liest zu jedem Lauf die Kurzangaben fuer die Liste.
+pub fn run_overview(base: &Path) -> Vec<RunKurz> {
+    list_runs(base)
+        .into_iter()
+        .map(|id| {
+            let (tag, zeit) = match id.split_once('_') {
+                Some((t, z)) => (t.to_string(), z.replace('-', ":")),
+                None => (id.clone(), String::new()),
+            };
+            // Die Sekunden interessieren in der Liste nicht.
+            let zeit = zeit.rsplit_once(':').map_or(zeit.clone(), |(v, _)| v.to_string());
+            match load_report(base, &id) {
+                Ok(r) => RunKurz {
+                    schaechte: r.results.len(),
+                    mah_gesamt: r.results.iter().map(|x| x.mah).sum(),
+                    notiz: r.note.clone(),
+                    vollstaendig: true,
+                    id,
+                    tag,
+                    zeit,
+                },
+                Err(_) => RunKurz {
+                    id,
+                    tag,
+                    zeit,
+                    schaechte: 0,
+                    mah_gesamt: 0.0,
+                    notiz: String::new(),
+                    vollstaendig: false,
+                },
+            }
+        })
+        .collect()
+}
+
+/// Loescht den Ordner eines Laufs samt Inhalt.
+///
+/// Geloescht wird nur, was wirklich ein Laufordner unterhalb von `base`
+/// ist. Die Kennung kommt zwar aus der eigenen Liste, aber ein Wert, der
+/// am Ende in `remove_dir_all` landet, wird geprueft und nicht geglaubt:
+/// keine Trennzeichen, kein `..`, kein leerer Name, und der fertige Pfad
+/// muss unterhalb des Datenordners liegen.
+pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
+    if run_id.is_empty()
+        || run_id.contains(['/', '\\', ':'])
+        || run_id.contains("..")
+        || Path::new(run_id).components().count() != 1
+    {
+        anyhow::bail!("{run_id} ist keine gueltige Laufkennung");
+    }
+    let ziel = base.join(run_id);
+    let (basis_echt, ziel_echt) = (base.canonicalize()?, ziel.canonicalize()?);
+    if !ziel_echt.starts_with(&basis_echt) || ziel_echt == basis_echt {
+        anyhow::bail!("{run_id} liegt nicht im Datenordner");
+    }
+    if !ziel_echt.is_dir() {
+        anyhow::bail!("{run_id} ist kein Ordner");
+    }
+    fs::remove_dir_all(&ziel_echt)
+        .with_context(|| format!("{} liess sich nicht loeschen", pfad_kurz(&ziel)))?;
+    Ok(())
+}
+
 /// Laedt den Bericht eines gespeicherten Laufs.
 pub fn load_report(base: &Path, run_id: &str) -> Result<RunReport> {
     let path = base.join(run_id).join("ergebnisse.json");
     let text = fs::read_to_string(&path)
-        .with_context(|| format!("{} liess sich nicht lesen", path.display()))?;
+        .with_context(|| format!("{} liess sich nicht lesen", pfad_kurz(&path)))?;
     serde_json::from_str(&text).context("ergebnisse.json ist beschaedigt")
+}
+
+#[cfg(test)]
+mod loeschen_tests {
+    use super::*;
+
+    fn tempbasis(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("isdt-test-{name}"));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn loescht_genau_den_angegebenen_lauf() {
+        let basis = tempbasis("loeschen");
+        fs::create_dir_all(basis.join("2026-12-19_12-00-00")).unwrap();
+        fs::create_dir_all(basis.join("2026-12-19_13-00-00")).unwrap();
+        fs::write(basis.join("2026-12-19_12-00-00/messwerte.csv"), "x").unwrap();
+
+        delete_run(&basis, "2026-12-19_12-00-00").unwrap();
+
+        assert!(!basis.join("2026-12-19_12-00-00").exists());
+        assert!(basis.join("2026-12-19_13-00-00").exists(), "der andere Lauf bleibt");
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    /// Die Kennung kommt zwar aus der eigenen Liste, landet aber in
+    /// `remove_dir_all`. Ein Wert an so einer Stelle wird geprueft.
+    #[test]
+    fn nichts_ausserhalb_des_datenordners() {
+        let basis = tempbasis("ausbruch");
+        let nachbar = basis.parent().unwrap().join("isdt-test-nachbar");
+        let _ = fs::create_dir_all(&nachbar);
+        fs::write(nachbar.join("wichtig.txt"), "bitte behalten").unwrap();
+
+        for boese in ["..", "../isdt-test-nachbar", "..\\isdt-test-nachbar", "", "/etc", "C:\\Windows"] {
+            assert!(
+                delete_run(&basis, boese).is_err(),
+                "{boese} haette abgelehnt werden muessen"
+            );
+        }
+        assert!(nachbar.join("wichtig.txt").exists(), "der Nachbarordner ist unberuehrt");
+        let _ = fs::remove_dir_all(&basis);
+        let _ = fs::remove_dir_all(&nachbar);
+    }
+
+    #[test]
+    fn ein_lauf_ohne_bericht_gilt_als_unvollstaendig() {
+        let basis = tempbasis("unvollstaendig");
+        fs::create_dir_all(basis.join("2026-12-19_12-40-11")).unwrap();
+        fs::write(basis.join("2026-12-19_12-40-11/messwerte.csv"), "x").unwrap();
+
+        let liste = run_overview(&basis);
+        assert_eq!(liste.len(), 1);
+        assert!(!liste[0].vollstaendig);
+        assert_eq!(liste[0].tag, "2026-12-19");
+        assert_eq!(liste[0].zeit, "12:40", "Sekunden gehoeren nicht in die Liste");
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    /// Der Benutzername darf in keiner angezeigten Meldung stehen.
+    #[test]
+    fn der_heimatordner_wird_nicht_angezeigt() {
+        let schluessel = if cfg!(windows) { "APPDATA" } else { "HOME" };
+        let Some(basis) = std::env::var_os(schluessel) else {
+            return;
+        };
+        let p = PathBuf::from(&basis).join("isdt-studio").join("laeufe").join("x");
+        let kurz = pfad_kurz(&p);
+        let roh = basis.to_string_lossy().to_string();
+        assert!(!kurz.contains(&roh), "der volle Pfad steht noch drin: {kurz}");
+        assert!(kurz.contains("isdt-studio"), "der nuetzliche Teil fehlt: {kurz}");
+    }
 }
 
 #[cfg(test)]

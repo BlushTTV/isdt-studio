@@ -193,6 +193,15 @@ pub struct App {
     /// gemessen und gilt fuers naechste Bild. Das eine Bild Verzug
     /// sieht niemand.
     card_h_gemessen: f32,
+    /// Kurzangaben zu jedem Lauf fuer die Liste im Vergleich.
+    run_list: Vec<export::RunKurz>,
+    /// Sucheingabe ueber der Laufliste.
+    run_filter: String,
+    /// Lauf, dessen Loeschung gerade bestaetigt werden soll.
+    ///
+    /// Geloescht wird erst nach ausdruecklicher Rueckfrage: die Messdaten
+    /// sind oft stundenlange Durchgaenge und nirgends sonst vorhanden.
+    delete_candidate: Option<String>,
 
     // Vergleich
     runs: Vec<String>,
@@ -264,6 +273,7 @@ impl App {
 
         let sampler = Sampler::start(runs_dir.clone());
         let runs = export::list_runs(&runs_dir);
+        let run_list = export::run_overview(&runs_dir);
 
         // Die gespeicherten Einstellungen an den Messthread durchreichen.
         // Er startet mit seinen eigenen Vorgaben und weiss nichts von der
@@ -305,6 +315,9 @@ impl App {
             zoom_pending: 1.0,
             runs,
             selected_runs: Vec::new(),
+            run_list,
+            run_filter: String::new(),
+            delete_candidate: None,
             loaded: Vec::new(),
             compare_x: XAxis::Capacity,
             compare_error: None,
@@ -479,7 +492,7 @@ impl App {
         let running = self.sampler.state.lock().unwrap().run.is_some();
         if running {
             self.sampler.send(Command::StopRun);
-            self.runs = export::list_runs(&self.runs_dir);
+            self.refresh_runs();
         } else {
             self.sampler.send(Command::StartRun {
                 note: self.note.clone(),
@@ -665,7 +678,7 @@ impl App {
                         .clicked()
                     {
                         self.sampler.send(Command::StopRun);
-                        self.runs = export::list_runs(&self.runs_dir);
+                        self.refresh_runs();
                     }
                 } else {
                     if ui
@@ -1925,13 +1938,351 @@ impl App {
     // -- Vergleich -----------------------------------------------------
 
     fn compare_tab(&mut self, ui: &mut Ui) {
+        self.loesch_rueckfrage(ui);
+
+        // Die Liste steht in einer eigenen Flaeche links, nicht in einer
+        // Spalte innerhalb einer waagerechten Anordnung. Das war der
+        // Grund, warum die Laeufe frueher als eine einzige lange Zeile
+        // quer ueber das Fenster liefen: ein Scrollbereich uebernimmt die
+        // Richtung seiner Umgebung, und die war waagerecht.
+        egui::Panel::left("vergleich_liste")
+            .resizable(true)
+            .default_size(258.0)
+            .size_range(190.0..=420.0)
+            .show(ui, |ui| self.run_sidebar(ui));
+
+        self.compare_plot(ui);
+    }
+
+    /// Die Liste der gespeicherten Laeufe, nach Tagen gruppiert.
+    fn run_sidebar(&mut self, ui: &mut Ui) {
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.heading("Vergleich");
-            if ui.button("Liste neu laden").clicked() {
-                self.runs = export::list_runs(&self.runs_dir);
+            ui.heading("Läufe");
+            ui.label(
+                RichText::new(format!("{}", self.run_list.len()))
+                    .color(muted())
+                    .size(12.0),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("\u{21bb}")
+                    .on_hover_text("Liste neu einlesen")
+                    .clicked()
+                {
+                    self.refresh_runs();
+                }
+            });
+        });
+
+        ui.add_space(4.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.run_filter)
+                .hint_text("suchen \u{2026}")
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(6.0);
+
+        let treffer: Vec<export::RunKurz> = {
+            let f = self.run_filter.trim().to_lowercase();
+            self.run_list
+                .iter()
+                .filter(|r| {
+                    f.is_empty()
+                        || r.id.to_lowercase().contains(&f)
+                        || r.notiz.to_lowercase().contains(&f)
+                })
+                .cloned()
+                .collect()
+        };
+
+        let mut toggled = false;
+        let mut loeschen: Option<String> = None;
+
+        egui::ScrollArea::vertical()
+            .id_salt("runlist")
+            .auto_shrink([false, false])
+            .max_height(ui.available_height() - 34.0)
+            .show(ui, |ui| {
+                if self.run_list.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Noch keine gespeicherten Läufe.")
+                            .color(muted())
+                            .size(12.0),
+                    );
+                    return;
+                }
+                if treffer.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Kein Lauf passt zur Suche.")
+                            .color(muted())
+                            .size(12.0),
+                    );
+                    return;
+                }
+
+                let mut letzter_tag = String::new();
+                for r in &treffer {
+                    if r.tag != letzter_tag {
+                        if !letzter_tag.is_empty() {
+                            ui.add_space(8.0);
+                        }
+                        ui.label(
+                            RichText::new(Self::tag_text(&r.tag))
+                                .color(muted())
+                                .size(10.0)
+                                .strong(),
+                        );
+                        ui.add_space(2.0);
+                        letzter_tag = r.tag.clone();
+                    }
+
+                    let gewaehlt = self.selected_runs.contains(&r.id);
+                    let (klick, weg) = Self::run_row(ui, r, gewaehlt);
+                    if klick {
+                        if gewaehlt {
+                            self.selected_runs.retain(|x| x != &r.id);
+                        } else {
+                            self.selected_runs.push(r.id.clone());
+                        }
+                        toggled = true;
+                    }
+                    if weg {
+                        loeschen = Some(r.id.clone());
+                    }
+                }
+            });
+
+        if let Some(id) = loeschen {
+            self.delete_candidate = Some(id);
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !self.selected_runs.is_empty(),
+                    egui::Button::new(RichText::new("Auswahl leeren").size(11.0)),
+                )
+                .clicked()
+            {
+                self.selected_runs.clear();
+                toggled = true;
             }
-            ui.separator();
-            ui.label("X-Achse:");
+            if ui
+                .button(RichText::new("Ordner").size(11.0))
+                .on_hover_text("Den Ordner mit den gespeicherten Läufen öffnen")
+                .clicked()
+            {
+                let _ = open_folder(&self.runs_dir);
+            }
+        });
+
+        if toggled {
+            self.reload_comparison();
+        }
+    }
+
+    /// Eine Zeile der Laufliste. Gibt zurueck, ob sie angeklickt und ob
+    /// das Loeschzeichen getroffen wurde.
+    fn run_row(ui: &mut Ui, r: &export::RunKurz, gewaehlt: bool) -> (bool, bool) {
+        let mut klick = false;
+        let mut weg = false;
+        // Wo das Loeschzeichen liegt.
+        //
+        // Die ganze Zeile ist anklickbar, und ihre Trefferflaeche wird
+        // nach dem Knopf angemeldet -- bei egui gewinnt dann die spaetere.
+        // Der Klick auf das Kreuz landete so in der Zeile und waehlte den
+        // Lauf aus, statt die Rueckfrage zu oeffnen. Deshalb wird die
+        // Zeigerposition zusaetzlich gegen die Flaeche des Kreuzes
+        // geprueft, statt sich auf die Reihenfolge zu verlassen.
+        let mut x_rect: Option<egui::Rect> = None;
+
+        let rahmen = egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(7, 5))
+            .corner_radius(6)
+            .fill(if gewaehlt {
+                ui.visuals().selection.bg_fill.linear_multiply(0.30)
+            } else {
+                Color32::TRANSPARENT
+            });
+
+        let antwort = rahmen
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    // Das Haekchen zeigt nur an; geklickt wird die ganze
+                    // Zeile. Ein 13 Punkte grosses Kaestchen zu treffen
+                    // ist unnoetig fummelig.
+                    ui.label(
+                        RichText::new(if gewaehlt { "\u{2611}" } else { "\u{2610}" })
+                            .size(13.0)
+                            .color(if gewaehlt {
+                                ui.visuals().selection.stroke.color
+                            } else {
+                                muted()
+                            }),
+                    );
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(RichText::new(&r.zeit).size(12.0).strong());
+                        let unten = if !r.vollstaendig {
+                            RichText::new("unvollständig")
+                                .size(10.0)
+                                .color(warn_color())
+                        } else if r.schaechte == 0 {
+                            RichText::new("ohne Ergebnis").size(10.0).color(muted())
+                        } else {
+                            RichText::new(format!(
+                                "{} {} · {:.0} mAh",
+                                r.schaechte,
+                                if r.schaechte == 1 { "Schacht" } else { "Schächte" },
+                                r.mah_gesamt
+                            ))
+                            .size(10.0)
+                            .color(muted())
+                        };
+                        ui.label(unten);
+                        if !r.notiz.is_empty() {
+                            ui.label(
+                                RichText::new(&r.notiz)
+                                    .size(10.0)
+                                    .italics()
+                                    .color(muted()),
+                            );
+                        }
+                    });
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            // Etwas groesser als das Zeichen, damit es
+                            // sich ohne Zielen treffen laesst.
+                            let r = ui.add_sized(
+                                [24.0, 24.0],
+                                egui::Button::new(
+                                    RichText::new("\u{2715}").size(12.0).color(muted()),
+                                )
+                                .frame(false),
+                            );
+                            x_rect = Some(r.rect);
+                            if r.on_hover_text("Diesen Lauf löschen").clicked() {
+                                weg = true;
+                            }
+                        },
+                    );
+                });
+            })
+            .response;
+
+        let treffer = antwort.interact(egui::Sense::click());
+        let auf_dem_kreuz = ui
+            .ctx()
+            .pointer_interact_pos()
+            .zip(x_rect)
+            .is_some_and(|(p, r)| r.contains(p));
+        if treffer.clicked() {
+            if auf_dem_kreuz {
+                weg = true;
+            } else {
+                klick = true;
+            }
+        }
+        if treffer.hovered() && !gewaehlt {
+            ui.painter().rect_filled(
+                antwort.rect,
+                6,
+                ui.visuals().widgets.hovered.bg_fill.linear_multiply(0.22),
+            );
+        }
+        treffer.on_hover_text(&r.id);
+        (klick, weg)
+    }
+
+    /// `2026-12-19` wird zu `Heute`, `Gestern` oder einem lesbaren Datum.
+    fn tag_text(tag: &str) -> String {
+        use chrono::{Datelike, Local, NaiveDate};
+        let Ok(d) = NaiveDate::parse_from_str(tag, "%Y-%m-%d") else {
+            return tag.to_string();
+        };
+        let heute = Local::now().date_naive();
+        match (heute - d).num_days() {
+            0 => "Heute".to_string(),
+            1 => "Gestern".to_string(),
+            _ => format!("{:02}.{:02}.{}", d.day(), d.month(), d.year()),
+        }
+    }
+
+    /// Die Rueckfrage vor dem Loeschen.
+    fn loesch_rueckfrage(&mut self, ui: &mut Ui) {
+        let Some(id) = self.delete_candidate.clone() else {
+            return;
+        };
+        let mut schliessen = false;
+        let mut jetzt_loeschen = false;
+
+        egui::Modal::new(egui::Id::unique("lauf_loeschen")).show(ui.ctx(), |ui| {
+            ui.set_width(380.0);
+            ui.heading("Lauf löschen?");
+            ui.add_space(6.0);
+            ui.label(format!("{id}"));
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Der ganze Ordner mit Messwerten und Ergebnissen wird gelöscht. \
+                     Das lässt sich nicht rückgängig machen; die Dateien gehen nicht \
+                     in den Papierkorb.",
+                )
+                .color(muted())
+                .size(12.0),
+            );
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Abbrechen").clicked() {
+                    schliessen = true;
+                }
+                if ui
+                    .button(RichText::new("Endgültig löschen").color(bad_color()))
+                    .clicked()
+                {
+                    jetzt_loeschen = true;
+                }
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui.small_button("Ordner zeigen").clicked() {
+                            let _ = open_folder(&self.runs_dir.join(&id));
+                        }
+                    },
+                );
+            });
+        });
+
+        if jetzt_loeschen {
+            match export::delete_run(&self.runs_dir, &id) {
+                Ok(()) => {
+                    self.selected_runs.retain(|x| x != &id);
+                    self.refresh_runs();
+                    self.reload_comparison();
+                    self.status = Some(format!("Lauf {id} gelöscht"));
+                }
+                Err(e) => self.compare_error = Some(format!("{id} liess sich nicht löschen: {e}")),
+            }
+            schliessen = true;
+        }
+        if schliessen {
+            self.delete_candidate = None;
+        }
+    }
+
+    /// Der Graph rechts neben der Liste.
+    fn compare_plot(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            // Ohne diesen Abstand klebt die erste Beschriftung an der
+            // Trennlinie zur Liste und wird angeschnitten.
+            ui.add_space(8.0);
+            ui.label(RichText::new("X-Achse:").color(muted()).size(11.0));
             ui.selectable_value(&mut self.compare_x, XAxis::Capacity, "mAh");
             ui.selectable_value(&mut self.compare_x, XAxis::Energy, "mWh");
             ui.selectable_value(&mut self.compare_x, XAxis::Time, "Zeit");
@@ -1943,155 +2294,177 @@ impl App {
             {
                 self.compare_reset = true;
             }
-            ui.separator();
-            if ui.button("Ordner öffnen").clicked() {
-                let _ = open_folder(&self.runs_dir);
-            }
             ui.label(
                 RichText::new("Mausrad zoomt · Ziehen verschiebt · rechte Maustaste rahmt ein")
                     .color(muted())
                     .size(10.0),
             );
         });
-        ui.add_space(6.0);
 
         if let Some(e) = self.compare_error.clone() {
-            ui.colored_label(bad_color(), e);
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.colored_label(bad_color(), e);
+                if ui.small_button("ausblenden").clicked() {
+                    self.compare_error = None;
+                }
+            });
         }
 
-        let mut toggled = false;
-        ui.horizontal_top(|ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("runlist")
-                .max_width(220.0)
-                .show(ui, |ui| {
-                    if self.runs.is_empty() {
-                        ui.label(RichText::new("Noch keine gespeicherten Läufe.").color(muted()));
-                    }
-                    let runs = self.runs.clone();
-                    for run in runs {
-                        let mut on = self.selected_runs.contains(&run);
-                        if ui.checkbox(&mut on, &run).changed() {
-                            if on {
-                                self.selected_runs.push(run.clone());
-                            } else {
-                                self.selected_runs.retain(|r| r != &run);
-                            }
-                            toggled = true;
-                        }
-                    }
-                });
+        if self.selected_runs.is_empty() {
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("Links einen oder mehrere Läufe auswählen.")
+                        .color(muted()),
+                );
+            });
+            return;
+        }
 
-            ui.separator();
-
-            let x_label = self.compare_x.label();
-            let compare_x = self.compare_x;
-            let reset = std::mem::take(&mut self.compare_reset);
-            let loaded = &self.loaded;
-            let mut plot = Plot::new("compare")
-                // Mit dem Fenster wachsen, statt auf einer festen Hoehe zu
-                // kleben; die Liste links behaelt ihre Breite.
-                .height(ui.available_height().max(120.0))
-                .legend(Legend::default())
-                .x_axis_label(x_label)
-                .y_axis_label("Spannung (V)")
-                .x_axis_formatter(move |m, _| Self::x_achse(compare_x, m.value))
-                .label_formatter(move |pos| {
-                    use egui_plot::HoverPosition;
-                    Some(match pos {
-                        HoverPosition::NearDataPoint {
-                            plot_name, position, ..
-                        } => format!(
-                            "{}\n{}\n{:.3} V",
-                            plot_name,
-                            Self::x_achse(compare_x, position.x),
-                            position.y
-                        ),
-                        HoverPosition::Elsewhere { position } => format!(
-                            "{}\n{:.3} V",
-                            Self::x_achse(compare_x, position.x),
-                            position.y
-                        ),
-                    })
+        ui.add_space(4.0);
+        let compare_x = self.compare_x;
+        let reset = std::mem::take(&mut self.compare_reset);
+        let loaded = &self.loaded;
+        let mut plot = Plot::new("compare")
+            .height(ui.available_height().max(120.0))
+            .legend(Legend::default())
+            .x_axis_label(compare_x.label())
+            .y_axis_label("Spannung (V)")
+            .x_axis_formatter(move |m, _| Self::x_achse(compare_x, m.value))
+            .label_formatter(move |pos| {
+                use egui_plot::HoverPosition;
+                Some(match pos {
+                    HoverPosition::NearDataPoint {
+                        plot_name, position, ..
+                    } => format!(
+                        "{}\n{}\n{:.3} V",
+                        plot_name,
+                        Self::x_achse(compare_x, position.x),
+                        position.y
+                    ),
+                    HoverPosition::Elsewhere { position } => format!(
+                        "{}\n{:.3} V",
+                        Self::x_achse(compare_x, position.x),
+                        position.y
+                    ),
                 })
-                .allow_zoom(true)
-                // Wie beim Live-Graphen: Mausrad zoomt, es schiebt nicht.
-                .allow_scroll(false)
-                .allow_drag(true)
-                .allow_boxed_zoom(true)
-                .min_size(egui::Vec2::new(120.0, 80.0));
-            if reset {
-                plot = plot.reset();
-            }
-            plot.show(ui, |pui| {
-                    let mut ci = 0usize;
-                    for (run_id, report, curves) in loaded {
-                        for (slot, pts) in curves {
-                            if pts.len() < 2 {
-                                continue;
-                            }
-                            let label = report
-                                .results
-                                .iter()
-                                .find(|r| r.slot + 1 == *slot)
-                                .map(|r| r.label.clone())
-                                .filter(|l| !l.is_empty())
-                                .unwrap_or_else(|| format!("S{slot}"));
-                            let short: String =
-                                run_id.chars().skip(5).take(11).collect();
-                            let data: Vec<[f64; 2]> = pts
-                                .iter()
-                                .map(|p| match compare_x {
-                                    XAxis::Time => [p[0] / 60.0, p[1]],
-                                    XAxis::Capacity => [p[2], p[1]],
-                                    XAxis::Energy => [p[3], p[1]],
-                                })
-                                .collect();
-                            pui.line(
-                                Line::new(
-                                    format!("{label} · {short}"),
-                                    PlotPoints::from(data),
-                                )
-                                .color(SLOT_COLORS[ci % SLOT_COLORS.len()])
-                                .width(2.0),
-                            );
-                            ci += 1;
-                        }
-                    }
-
-                    let (hovered, ctx) = {
-                        let r = pui.response();
-                        (r.hovered(), r.ctx.clone())
-                    };
-                    let wheel = if hovered {
-                        ctx.input(|i| i.smooth_scroll_delta.y)
-                    } else {
-                        0.0
-                    };
-                    if wheel.abs() > 0.1 {
-                        pui.zoom_bounds_around_hovered(egui::Vec2::splat((wheel * 0.005).exp()));
-                    }
-                });
-        });
-
-        if toggled {
-            self.reload_comparison();
+            })
+            .allow_zoom(true)
+            // Wie beim Live-Graphen: Mausrad zoomt, es schiebt nicht.
+            .allow_scroll(false)
+            .allow_drag(true)
+            .allow_boxed_zoom(true)
+            .min_size(egui::Vec2::new(120.0, 80.0));
+        if reset {
+            plot = plot.reset();
         }
+        plot.show(ui, |pui| {
+            let mut ci = 0usize;
+            for (run_id, report, curves) in loaded {
+                for (slot, pts) in curves {
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let label = report
+                        .results
+                        .iter()
+                        .find(|r| r.slot + 1 == *slot)
+                        .map(|r| r.label.clone())
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or_else(|| format!("S{slot}"));
+                    let short: String = run_id.chars().skip(5).take(11).collect();
+                    let data: Vec<[f64; 2]> = pts
+                        .iter()
+                        .map(|p| match compare_x {
+                            XAxis::Time => [p[0] / 60.0, p[1]],
+                            XAxis::Capacity => [p[2], p[1]],
+                            XAxis::Energy => [p[3], p[1]],
+                        })
+                        .collect();
+                    pui.line(
+                        Line::new(format!("{label} · {short}"), PlotPoints::from(data))
+                            .color(SLOT_COLORS[ci % SLOT_COLORS.len()])
+                            .width(2.0),
+                    );
+                    ci += 1;
+                }
+            }
+
+            let (hovered, ctx) = {
+                let r = pui.response();
+                (r.hovered(), r.ctx.clone())
+            };
+            let wheel = if hovered {
+                ctx.input(|i| i.smooth_scroll_delta.y)
+            } else {
+                0.0
+            };
+            if wheel.abs() > 0.1 {
+                pui.zoom_bounds_around_hovered(egui::Vec2::splat((wheel * 0.005).exp()));
+            }
+        });
+    }
+
+    /// Liest die Liste der gespeicherten Laeufe neu ein.
+    ///
+    /// Beides zusammen, weil die Kurzangaben sonst zur Liste nicht mehr
+    /// passen -- etwa nach dem Loeschen oder nach einem beendeten Lauf.
+    fn refresh_runs(&mut self) {
+        self.runs = export::list_runs(&self.runs_dir);
+        self.run_list = export::run_overview(&self.runs_dir);
     }
 
     fn reload_comparison(&mut self) {
         self.loaded.clear();
         self.compare_error = None;
+        let mut ohne_daten: Vec<String> = Vec::new();
+
         for run in self.selected_runs.clone() {
+            let curves = load_curves(&self.runs_dir, &run);
             match export::load_report(&self.runs_dir, &run) {
-                Ok(report) => {
-                    let curves = load_curves(&self.runs_dir, &run);
-                    self.loaded.push((run, report, curves));
-                }
-                Err(e) => {
-                    self.compare_error = Some(format!("Lauf {run} ließ sich nicht laden: {e}"));
+                Ok(report) => self.loaded.push((run, report, curves)),
+                Err(_) => {
+                    // Einem abgebrochenen Lauf fehlt nur `ergebnisse.json`
+                    // -- die Messwerte liegen vollstaendig in
+                    // `messwerte.csv`. Die Kurven lassen sich also
+                    // zeichnen, nur ohne Kuerzel und Endergebnisse. Eine
+                    // rote Fehlermeldung quer ueber die Ansicht zu setzen
+                    // und die vorhandenen Daten wegzuwerfen, waere das
+                    // Falsche; die Liste schreibt "unvollstaendig" an den
+                    // Lauf, und das genuegt.
+                    if curves.is_empty() {
+                        ohne_daten.push(run);
+                    } else {
+                        self.loaded.push((run, Self::leerer_bericht(), curves));
+                    }
                 }
             }
+        }
+
+        if !ohne_daten.is_empty() {
+            self.compare_error = Some(format!(
+                "Ohne verwertbare Messwerte: {}",
+                ohne_daten.join(", ")
+            ));
+        }
+    }
+
+    /// Ein Bericht ohne Inhalt, fuer Laeufe, die nie zu Ende kamen.
+    ///
+    /// Die Kurven brauchen einen Bericht, um an die Kuerzel zu kommen.
+    /// Fehlt er, greift die Beschriftung auf die Schachtnummer zurueck.
+    fn leerer_bericht() -> RunReport {
+        RunReport {
+            run_id: String::new(),
+            note: String::new(),
+            started: String::new(),
+            device_model: String::new(),
+            device_name: String::new(),
+            app_version: String::new(),
+            cutoff_v: 0.0,
+            cutoffs: Vec::new(),
+            results: Vec::new(),
         }
     }
 
@@ -2719,7 +3092,7 @@ impl App {
                 .pick_folder()
             {
                 self.runs_dir = dir.clone();
-                self.runs = export::list_runs(&dir);
+                self.refresh_runs();
                 self.sampler.send(Command::SetRunsDir(dir));
                 self.status = Some("Neuer Speicherort gilt ab dem nächsten Lauf".into());
             }
