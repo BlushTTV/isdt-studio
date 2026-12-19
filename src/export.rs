@@ -380,6 +380,38 @@ pub fn run_overview(base: &Path) -> Vec<RunKurz> {
         .collect()
 }
 
+/// Aendert Kuerzel und Notiz eines gespeicherten Laufs.
+///
+/// Bis hierher war das Kuerzel endgueltig: wer vor dem Start vergass, es
+/// einzutippen, hatte einen namenlosen Lauf -- bei einem siebenstuendigen
+/// Durchgang aergerlich. Geaendert werden `ergebnisse.json` und
+/// `ergebnisse.csv`; `messwerte.csv` bleibt, dort steht kein Kuerzel.
+///
+/// `labels` ordnet jedem Ergebnis ueber seine **Stelle in der Liste**
+/// ein neues Kuerzel zu, nicht ueber die Schachtnummer: ein Schacht kann
+/// in einem Lauf mehrere Durchgaenge haben -- etwa wenn das Geraet nach
+/// dem Entladen von selbst auf Laden umschaltet. Nach Schachtnummer
+/// zugeordnet bekaemen beide dasselbe Kuerzel. Stellen, die nicht
+/// genannt sind, bleiben unveraendert.
+pub fn rename_run(
+    base: &Path,
+    run_id: &str,
+    labels: &[(usize, String)],
+    note: Option<&str>,
+    comma: bool,
+) -> Result<()> {
+    let mut report = load_report(base, run_id)?;
+    for (i, neu) in labels {
+        if let Some(r) = report.results.get_mut(*i) {
+            r.label = neu.trim().to_string();
+        }
+    }
+    if let Some(n) = note {
+        report.note = n.trim().to_string();
+    }
+    write_report(&base.join(run_id), &report, comma)
+}
+
 /// Loescht den Ordner eines Laufs samt Inhalt.
 ///
 /// Geloescht wird nur, was wirklich ein Laufordner unterhalb von `base`
@@ -472,6 +504,123 @@ mod loeschen_tests {
         assert!(!liste[0].vollstaendig);
         assert_eq!(liste[0].tag, "2026-12-19");
         assert_eq!(liste[0].zeit, "12:40", "Sekunden gehoeren nicht in die Liste");
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    /// Ein vergessenes Kuerzel war bis dahin endgueltig.
+    #[test]
+    fn kuerzel_laesst_sich_nachtragen() {
+        let basis = tempbasis("umbenennen");
+        let dir = basis.join("2026-12-19_10-00-00");
+        let mut r = RunReport {
+            run_id: "2026-12-19_10-00-00".into(),
+            note: "alt".into(),
+            started: String::new(),
+            device_model: "C4EVO".into(),
+            device_name: String::new(),
+            app_version: "0.1.0".into(),
+            cutoff_v: 0.9,
+            cutoffs: vec![0.9],
+            results: Vec::new(),
+        };
+        for slot in [0u8, 3u8] {
+            r.results.push(SlotResult {
+                slot,
+                label: String::new(),
+                discharging: true,
+                u_start_v: 1.5,
+                u_start_load_v: 1.4,
+                u_end_v: 0.9,
+                mah: 1800.0,
+                mwh: 2100.0,
+                runtime_s: 3600.0,
+                samples: 10,
+                finished_at: String::new(),
+                finish_reason: String::new(),
+                chemistry: "Alkaline".into(),
+                size: "AAA".into(),
+                resistance_mohm: 0,
+                dev_capacity_mah: 0,
+                dev_energy_mwh: 0,
+                cutoffs: Vec::new(),
+            });
+        }
+        write_report(&dir, &r, false).unwrap();
+
+        rename_run(
+            &basis,
+            "2026-12-19_10-00-00",
+            &[(0, "  GG  ".into())],
+            Some("  frische Packung  "),
+            false,
+        )
+        .unwrap();
+
+        let neu = load_report(&basis, "2026-12-19_10-00-00").unwrap();
+        assert_eq!(neu.results[0].label, "GG", "Leerraum wird abgeschnitten");
+        assert_eq!(neu.results[1].label, "", "eine nicht genannte Stelle bleibt");
+        assert_eq!(neu.note, "frische Packung");
+        assert!((neu.results[0].mah - 1800.0).abs() < 1e-9, "die Messwerte bleiben");
+        assert!(
+            dir.join("ergebnisse.csv").exists(),
+            "die Tabelle wird mitgeschrieben"
+        );
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    /// Ein Schacht kann in einem Lauf mehrere Durchgaenge haben. Nach
+    /// Schachtnummer zugeordnet bekaemen die alle dasselbe Kuerzel.
+    #[test]
+    fn zwei_durchgaenge_im_selben_schacht_bleiben_unterscheidbar() {
+        let basis = tempbasis("doppelschacht");
+        let dir = basis.join("2026-12-19_11-00-00");
+        let mach = |slot: u8, mah: f64| SlotResult {
+            slot,
+            label: String::new(),
+            discharging: true,
+            u_start_v: 1.5,
+            u_start_load_v: 1.4,
+            u_end_v: 0.9,
+            mah,
+            mwh: mah,
+            runtime_s: 60.0,
+            samples: 5,
+            finished_at: String::new(),
+            finish_reason: String::new(),
+            chemistry: String::new(),
+            size: String::new(),
+            resistance_mohm: 0,
+            dev_capacity_mah: 0,
+            dev_energy_mwh: 0,
+            cutoffs: Vec::new(),
+        };
+        let r = RunReport {
+            run_id: "2026-12-19_11-00-00".into(),
+            note: String::new(),
+            started: String::new(),
+            device_model: String::new(),
+            device_name: String::new(),
+            app_version: String::new(),
+            cutoff_v: 0.9,
+            cutoffs: vec![0.9],
+            // Zweimal Schacht 2, einmal Schacht 3.
+            results: vec![mach(1, 0.6), mach(1, 50.1), mach(2, 6.7)],
+        };
+        write_report(&dir, &r, false).unwrap();
+
+        rename_run(
+            &basis,
+            "2026-12-19_11-00-00",
+            &[(1, "VMP".into())],
+            None,
+            false,
+        )
+        .unwrap();
+
+        let neu = load_report(&basis, "2026-12-19_11-00-00").unwrap();
+        assert_eq!(neu.results[0].label, "", "der erste Durchgang bleibt namenlos");
+        assert_eq!(neu.results[1].label, "VMP", "nur der zweite bekommt das Kuerzel");
+        assert_eq!(neu.results[2].label, "");
         let _ = fs::remove_dir_all(&basis);
     }
 

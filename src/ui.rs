@@ -148,6 +148,29 @@ enum Tab {
 /// `Energy` ist fuer den Vergleich von Einwegzellen oft die ehrlichste
 /// Achse: zwei Zellen koennen gleich viele mAh liefern und dabei sehr
 /// unterschiedlich viel Energie, wenn ihre Spannung verschieden stark
+/// Was der Vergleich zeigt.
+#[derive(PartialEq, Clone, Copy)]
+enum CompareView {
+    /// Die Spannungsverlaeufe uebereinander.
+    Kurven,
+    /// Mittel und Streuung je Kuerzel.
+    Auswertung,
+}
+
+/// Was gerade umbenannt wird.
+struct Umbenennen {
+    run: String,
+    /// Je Ergebnis: seine Stelle in der Liste, die Beschriftung fuer den
+    /// Dialog und das neue Kuerzel.
+    ///
+    /// Die Stelle und nicht die Schachtnummer, weil ein Schacht in einem
+    /// Lauf mehrere Durchgaenge haben kann. Die Beschriftung nennt
+    /// deshalb auch die Kapazitaet -- zwei Zeilen "Schacht 2" waeren
+    /// sonst nicht auseinanderzuhalten.
+    labels: Vec<(usize, String, String)>,
+    notiz: String,
+}
+
 /// einbricht.
 #[derive(PartialEq, Clone, Copy)]
 enum XAxis {
@@ -197,6 +220,10 @@ pub struct App {
     run_list: Vec<export::RunKurz>,
     /// Sucheingabe ueber der Laufliste.
     run_filter: String,
+    /// Ob der Vergleich Kurven oder die Auswertung zeigt.
+    compare_view: CompareView,
+    /// Lauf, der gerade umbenannt wird.
+    rename: Option<Umbenennen>,
     /// Lauf, dessen Loeschung gerade bestaetigt werden soll.
     ///
     /// Geloescht wird erst nach ausdruecklicher Rueckfrage: die Messdaten
@@ -318,6 +345,8 @@ impl App {
             run_list,
             run_filter: String::new(),
             delete_candidate: None,
+            compare_view: CompareView::Kurven,
+            rename: None,
             loaded: Vec::new(),
             compare_x: XAxis::Capacity,
             compare_error: None,
@@ -1386,18 +1415,31 @@ impl App {
                             // wundern muss.
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
-                                Self::kv(ui, halb, "mAh", &format!("{:.1}", s.mah))
-                                    .on_hover_text(Self::counter_hint(
-                                        s.mah,
-                                        f64::from(s.dev_capacity_mah),
-                                        "mAh",
-                                    ));
-                                Self::kv(ui, halb, "mWh", &format!("{:.1}", s.mwh))
-                                    .on_hover_text(Self::counter_hint(
-                                        s.mwh,
-                                        f64::from(s.dev_energy_mwh),
-                                        "mWh",
-                                    ));
+                                let ent = s.discharging;
+                                Self::kv(
+                                    ui,
+                                    halb,
+                                    "mAh",
+                                    &Self::mit_vorzeichen(s.mah, ent),
+                                )
+                                .on_hover_text(Self::counter_hint(
+                                    s.mah,
+                                    f64::from(s.dev_capacity_mah),
+                                    "mAh",
+                                    ent,
+                                ));
+                                Self::kv(
+                                    ui,
+                                    halb,
+                                    "mWh",
+                                    &Self::mit_vorzeichen(s.mwh, ent),
+                                )
+                                .on_hover_text(Self::counter_hint(
+                                    s.mwh,
+                                    f64::from(s.dev_energy_mwh),
+                                    "mWh",
+                                    ent,
+                                ));
                             });
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -1483,6 +1525,26 @@ impl App {
             color,
         );
         r.height()
+    }
+
+    /// Schreibt einen Zaehlerstand mit Vorzeichen.
+    ///
+    /// Das Geraet zeigt beim Entladen `-1670 mAh`, und der Strom darueber
+    /// steht hier ebenfalls mit Minus. Die aufsummierten mAh und mWh
+    /// standen trotzdem ohne -- sie werden aus dem Strombetrag
+    /// integriert und sind darum immer positiv. Die Richtung steht aber
+    /// in `discharging`, also kann sie auch drangeschrieben werden.
+    ///
+    /// Die Dateien bleiben davon unberuehrt: dort steht weiterhin der
+    /// Betrag, und die Richtung in einer eigenen Spalte. Wer damit
+    /// rechnet, soll nicht ploetzlich Vorzeichen abfangen muessen.
+    fn mit_vorzeichen(wert: f64, entladen: bool) -> String {
+        // Die Null bekommt keins: "-0.0" sieht nach einem Fehler aus.
+        if entladen && wert > 0.05 {
+            format!("-{wert:.1}")
+        } else {
+            format!("{wert:.1}")
+        }
     }
 
     /// Breite der Bezeichnungsspalte in einer Kartenzeile.
@@ -1585,9 +1647,12 @@ impl App {
     /// Der Unterschied hat zwei Ursachen, die nichts miteinander zu tun
     /// haben, und beide verwirren, solange sie nicht dastehen: der
     /// andere Nullpunkt und ein gleichbleibender Faktor.
-    fn counter_hint(eigen: f64, geraet: f64, einheit: &str) -> String {
+    fn counter_hint(eigen: f64, geraet: f64, einheit: &str, entladen: bool) -> String {
+        let vz = if entladen && eigen > 0.05 { "-" } else { "" };
+        let vzg = if entladen && geraet > 0.5 { "-" } else { "" };
         let mut t = format!(
-            "Eigene Rechnung {eigen:.1} {einheit}, Gerät zeigt {geraet:.0} {einheit}."
+            "Eigene Rechnung {vz}{eigen:.1} {einheit}, \
+             Gerät zeigt {vzg}{geraet:.0} {einheit}."
         );
         if eigen > 0.5 {
             t.push_str(&format!(" Das sind {:.0} %.", 100.0 * geraet / eigen));
@@ -1599,8 +1664,10 @@ impl App {
              der Aufzeichnung. Fing die Aufzeichnung später an, steht dort mehr.\n\n\
              2. Fester Faktor. Auch bei gleichem Start zählt das Gerät rund \
              9 % weniger Kapazität, als die Integration seiner eigenen \
-             gemeldeten Ströme ergibt — nachgemessen über mehrere Läufe, 0,907 \
-             bis 0,910, unabhängig von der Stromhöhe.\n\n\
+             gemeldeten Ströme ergibt. Der Faktor ist 0,9114 (±0,016 \
+             Prozentpunkte), bestimmt über vier Läufe von 6,7 bis 1832,6 mAh \
+             — er hängt nicht von der Stromhöhe ab. Das Gerät schneidet dabei \
+             ab, es rundet nicht.\n\n\
              3. Bei der Energie kommt hinzu, dass das Gerät offenbar mit der \
              Spannung an der Last rechnet, also abzüglich des Abfalls am \
              Innenwiderstand. Diese Anzeige nimmt die Spannung, die das Gerät \
@@ -1748,8 +1815,12 @@ impl App {
                         });
                         ui.label(format!("{:.3} V", r.u_start_v));
                         ui.label(format!("{:.3} V", r.u_end_v));
-                        ui.label(format!("{:.1}", r.mah));
-                        ui.label(format!("{:.1}", r.mwh));
+                        // Wie auf der Karte und wie am Geraet: beim
+                        // Entladen mit Minus. Der Export bleibt beim
+                        // Betrag, dort steht die Richtung in einer
+                        // eigenen Spalte.
+                        ui.label(Self::mit_vorzeichen(r.mah, r.discharging));
+                        ui.label(Self::mit_vorzeichen(r.mwh, r.discharging));
                         ui.label(r.runtime_hms());
                         ui.label(if r.resistance_mohm > 0 {
                             r.resistance_mohm.to_string()
@@ -1765,9 +1836,21 @@ impl App {
                                     } else {
                                         ui.visuals().text_color()
                                     };
-                                    ui.label(RichText::new(format!("{:.1}", cr.mah)).color(col))
+                                    ui.label(
+                                        RichText::new(Self::mit_vorzeichen(
+                                            cr.mah,
+                                            r.discharging,
+                                        ))
+                                        .color(col),
+                                    )
                                         .on_hover_text(&cr.note);
-                                    ui.label(RichText::new(format!("{:.1}", cr.mwh)).color(col))
+                                    ui.label(
+                                        RichText::new(Self::mit_vorzeichen(
+                                            cr.mwh,
+                                            r.discharging,
+                                        ))
+                                        .color(col),
+                                    )
                                         .on_hover_text(&cr.note);
                                 }
                                 None => {
@@ -1939,6 +2022,7 @@ impl App {
 
     fn compare_tab(&mut self, ui: &mut Ui) {
         self.loesch_rueckfrage(ui);
+        self.umbenennen_dialog(ui);
 
         // Die Liste steht in einer eigenen Flaeche links, nicht in einer
         // Spalte innerhalb einer waagerechten Anordnung. Das war der
@@ -1998,6 +2082,7 @@ impl App {
 
         let mut toggled = false;
         let mut loeschen: Option<String> = None;
+        let mut umbenennen_von: Option<String> = None;
 
         egui::ScrollArea::vertical()
             .id_salt("runlist")
@@ -2040,7 +2125,7 @@ impl App {
                     }
 
                     let gewaehlt = self.selected_runs.contains(&r.id);
-                    let (klick, weg) = Self::run_row(ui, r, gewaehlt);
+                    let (klick, weg, umben) = Self::run_row(ui, r, gewaehlt);
                     if klick {
                         if gewaehlt {
                             self.selected_runs.retain(|x| x != &r.id);
@@ -2052,11 +2137,17 @@ impl App {
                     if weg {
                         loeschen = Some(r.id.clone());
                     }
+                    if umben {
+                        umbenennen_von = Some(r.id.clone());
+                    }
                 }
             });
 
         if let Some(id) = loeschen {
             self.delete_candidate = Some(id);
+        }
+        if let Some(id) = umbenennen_von {
+            self.umbenennen_oeffnen(&id);
         }
 
         ui.separator();
@@ -2087,10 +2178,19 @@ impl App {
 
     /// Eine Zeile der Laufliste. Gibt zurueck, ob sie angeklickt und ob
     /// das Loeschzeichen getroffen wurde.
-    fn run_row(ui: &mut Ui, r: &export::RunKurz, gewaehlt: bool) -> (bool, bool) {
+    /// Eine Zeile der Laufliste.
+    ///
+    /// Zurueck kommt: angeklickt, Loeschzeichen getroffen, Stift
+    /// getroffen.
+    fn run_row(
+        ui: &mut Ui,
+        r: &export::RunKurz,
+        gewaehlt: bool,
+    ) -> (bool, bool, bool) {
         let mut klick = false;
         let mut weg = false;
-        // Wo das Loeschzeichen liegt.
+        let mut umbenennen = false;
+        // Wo die beiden Zeichen rechts liegen.
         //
         // Die ganze Zeile ist anklickbar, und ihre Trefferflaeche wird
         // nach dem Knopf angemeldet -- bei egui gewinnt dann die spaetere.
@@ -2099,6 +2199,7 @@ impl App {
         // Zeigerposition zusaetzlich gegen die Flaeche des Kreuzes
         // geprueft, statt sich auf die Reihenfolge zu verlassen.
         let mut x_rect: Option<egui::Rect> = None;
+        let mut stift_rect: Option<egui::Rect> = None;
 
         let rahmen = egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(7, 5))
@@ -2170,6 +2271,20 @@ impl App {
                             if r.on_hover_text("Diesen Lauf löschen").clicked() {
                                 weg = true;
                             }
+                            let st = ui.add_sized(
+                                [24.0, 24.0],
+                                egui::Button::new(
+                                    RichText::new("\u{270e}").size(13.0).color(muted()),
+                                )
+                                .frame(false),
+                            );
+                            stift_rect = Some(st.rect);
+                            if st
+                                .on_hover_text("Kürzel und Notiz nachtragen")
+                                .clicked()
+                            {
+                                umbenennen = true;
+                            }
                         },
                     );
                 });
@@ -2177,14 +2292,15 @@ impl App {
             .response;
 
         let treffer = antwort.interact(egui::Sense::click());
-        let auf_dem_kreuz = ui
-            .ctx()
-            .pointer_interact_pos()
-            .zip(x_rect)
-            .is_some_and(|(p, r)| r.contains(p));
+        let zeiger = ui.ctx().pointer_interact_pos();
+        let drin = |rect: Option<egui::Rect>| {
+            zeiger.zip(rect).is_some_and(|(p, r)| r.contains(p))
+        };
         if treffer.clicked() {
-            if auf_dem_kreuz {
+            if drin(x_rect) {
                 weg = true;
+            } else if drin(stift_rect) {
+                umbenennen = true;
             } else {
                 klick = true;
             }
@@ -2197,7 +2313,7 @@ impl App {
             );
         }
         treffer.on_hover_text(&r.id);
-        (klick, weg)
+        (klick, weg, umbenennen)
     }
 
     /// `2026-12-19` wird zu `Heute`, `Gestern` oder einem lesbaren Datum.
@@ -2212,6 +2328,242 @@ impl App {
             1 => "Gestern".to_string(),
             _ => format!("{:02}.{:02}.{}", d.day(), d.month(), d.year()),
         }
+    }
+
+    /// Oeffnet den Dialog zum Nachtragen von Kuerzeln und Notiz.
+    fn umbenennen_oeffnen(&mut self, run: &str) {
+        match export::load_report(&self.runs_dir, run) {
+            Ok(r) => {
+                self.rename = Some(Umbenennen {
+                    run: run.to_string(),
+                    labels: r
+                        .results
+                        .iter()
+                        .enumerate()
+                        .map(|(i, x)| {
+                            let richtung = if x.discharging { "entladen" } else { "geladen" };
+                            (
+                                i,
+                                format!(
+                                    "Schacht {} \u{00b7} {richtung} \u{00b7} {:.0} mAh",
+                                    x.slot + 1,
+                                    x.mah
+                                ),
+                                x.label.clone(),
+                            )
+                        })
+                        .collect(),
+                    notiz: r.note.clone(),
+                });
+            }
+            Err(e) => {
+                // Ohne Bericht gibt es keine Schaechte, denen sich ein
+                // Kuerzel zuordnen liesse.
+                self.compare_error =
+                    Some(format!("{run} hat keinen Bericht zum Ändern: {e}"));
+            }
+        }
+    }
+
+    /// Der Dialog zum Nachtragen von Kuerzeln und Notiz.
+    fn umbenennen_dialog(&mut self, ui: &mut Ui) {
+        let Some(u) = self.rename.as_mut() else {
+            return;
+        };
+        let run = u.run.clone();
+        let mut schliessen = false;
+        let mut sichern = false;
+
+        egui::Modal::new(egui::Id::unique("lauf_umbenennen")).show(ui.ctx(), |ui| {
+            ui.set_width(420.0);
+            ui.heading("Kürzel nachtragen");
+            ui.add_space(2.0);
+            ui.label(RichText::new(&run).color(muted()).size(11.0));
+            ui.add_space(10.0);
+
+            if u.labels.is_empty() {
+                ui.label(
+                    RichText::new("Dieser Lauf hat keine Ergebnisse.")
+                        .color(muted())
+                        .size(12.0),
+                );
+            }
+            for (_, beschriftung, text) in u.labels.iter_mut() {
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [180.0, 18.0],
+                        egui::Label::new(
+                            RichText::new(beschriftung.as_str())
+                                .size(11.0)
+                                .color(muted()),
+                        ),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(text)
+                            .hint_text("z. B. GG")
+                            .desired_width(200.0),
+                    );
+                });
+            }
+
+            ui.add_space(8.0);
+            ui.label(RichText::new("Notiz zum Lauf").size(12.0).color(muted()));
+            ui.add(
+                egui::TextEdit::singleline(&mut u.notiz)
+                    .desired_width(f32::INFINITY),
+            );
+
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Geändert werden ergebnisse.json und ergebnisse.csv. Die \
+                     Messwerte selbst bleiben unberührt.",
+                )
+                .color(muted())
+                .size(11.0),
+            );
+
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Abbrechen").clicked() {
+                    schliessen = true;
+                }
+                if ui.button(RichText::new("Übernehmen").strong()).clicked() {
+                    sichern = true;
+                }
+            });
+        });
+
+        if sichern {
+            let (labels, notiz) = {
+                let u = self.rename.as_ref().expect("Dialog ist offen");
+                (
+                    u.labels
+                        .iter()
+                        .map(|(i, _, t)| (*i, t.clone()))
+                        .collect::<Vec<_>>(),
+                    u.notiz.clone(),
+                )
+            };
+            match export::rename_run(
+                &self.runs_dir,
+                &run,
+                &labels,
+                Some(&notiz),
+                self.cfg.decimal_comma,
+            ) {
+                Ok(()) => {
+                    self.refresh_runs();
+                    self.reload_comparison();
+                    self.status = Some(format!("{run} geändert"));
+                }
+                Err(e) => {
+                    self.compare_error = Some(format!("{run} liess sich nicht ändern: {e}"));
+                }
+            }
+            schliessen = true;
+        }
+        if schliessen {
+            self.rename = None;
+        }
+    }
+
+    /// Mittel und Streuung je Kuerzel ueber die gewaehlten Laeufe.
+    fn auswertung(&mut self, ui: &mut Ui) {
+        let alle: Vec<export::SlotResult> = self
+            .loaded
+            .iter()
+            .flat_map(|(_, bericht, _)| bericht.results.iter().cloned())
+            .collect();
+
+        if alle.is_empty() {
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new(
+                        "Keine auswertbaren Ergebnisse in der Auswahl. \
+                         Abgebrochene Läufe haben keine.",
+                    )
+                    .color(muted()),
+                );
+            });
+            return;
+        }
+
+        let zs = crate::analysis::zusammenfassen(&alle);
+        ui.add_space(6.0);
+        egui::ScrollArea::both().id_salt("auswertung").show(ui, |ui| {
+            egui::Grid::new("auswertung_tabelle")
+                .striped(true)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    for h in [
+                        "Kürzel",
+                        "Richtung",
+                        "Läufe",
+                        "\u{2300} mAh",
+                        "Streuung",
+                        "schwächster",
+                        "stärkster",
+                        "\u{2300} mWh",
+                        "\u{2300} Dauer",
+                    ] {
+                        ui.label(RichText::new(h).strong().size(11.0));
+                    }
+                    ui.end_row();
+
+                    // Hier ohne Vorzeichen, anders als auf der Karte: die
+                    // Tabelle vergleicht Kapazitaeten der Groesse nach,
+                    // und mit Minus vor jeder Zahl waere "schwaechster
+                    // -1833" groesser als "staerkster -1". Welche
+                    // Richtung gilt, steht in der eigenen Spalte.
+                    for z in &zs {
+                        ui.label(RichText::new(&z.kuerzel).strong());
+                        ui.label(
+                            RichText::new(if z.entladen { "entladen" } else { "geladen" })
+                                .color(muted())
+                                .size(11.0),
+                        );
+                        ui.label(format!("{}", z.anzahl));
+                        ui.label(RichText::new(format!("{:.0}", z.mah_mittel)).strong());
+                        // Aus einem einzelnen Lauf laesst sich keine
+                        // Streuung bestimmen; dort steht ein Strich und
+                        // keine 0.
+                        match (z.mah_streuung, z.streuung_prozent()) {
+                            (Some(sd), Some(pz)) => {
+                                ui.label(format!("\u{00b1} {sd:.0}  ({pz:.1} %)"))
+                            }
+                            _ => ui.label(
+                                RichText::new("\u{2013}")
+                                    .color(muted())
+                                    .size(11.0),
+                            )
+                            .on_hover_text(
+                                "Aus einem einzelnen Lauf lässt sich keine Streuung \
+                                 bestimmen. Dafür braucht es mindestens zwei Durchgänge \
+                                 mit demselben Kürzel.",
+                            ),
+                        };
+                        ui.label(format!("{:.0}", z.mah_min));
+                        ui.label(format!("{:.0}", z.mah_max));
+                        ui.label(format!("{:.0}", z.mwh_mittel));
+                        ui.label(hms(z.laufzeit_mittel_s));
+                        ui.end_row();
+                    }
+                });
+
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(
+                    "Die Streuung ist die Standardabweichung der Stichprobe. Zwei \
+                     Kürzel unterscheiden sich erst dann belastbar, wenn ihre \
+                     Mittelwerte weiter auseinanderliegen als die Streuungen breit \
+                     sind.",
+                )
+                .color(muted())
+                .size(11.0),
+            );
+        });
     }
 
     /// Die Rueckfrage vor dem Loeschen.
@@ -2282,23 +2634,34 @@ impl App {
             // Ohne diesen Abstand klebt die erste Beschriftung an der
             // Trennlinie zur Liste und wird angeschnitten.
             ui.add_space(8.0);
-            ui.label(RichText::new("X-Achse:").color(muted()).size(11.0));
+            ui.selectable_value(&mut self.compare_view, CompareView::Kurven, "Kurven");
+            ui.selectable_value(
+                &mut self.compare_view,
+                CompareView::Auswertung,
+                "Auswertung",
+            );
+            ui.separator();
+            ui.add_enabled_ui(self.compare_view == CompareView::Kurven, |ui| {
+                ui.label(RichText::new("X-Achse:").color(muted()).size(11.0));
             ui.selectable_value(&mut self.compare_x, XAxis::Capacity, "mAh");
             ui.selectable_value(&mut self.compare_x, XAxis::Energy, "mWh");
             ui.selectable_value(&mut self.compare_x, XAxis::Time, "Zeit");
             ui.separator();
-            if ui
-                .button("Ansicht zurücksetzen")
-                .on_hover_text("Zeigt wieder alle ausgewählten Kurven vollständig.")
-                .clicked()
-            {
-                self.compare_reset = true;
-            }
-            ui.label(
-                RichText::new("Mausrad zoomt · Ziehen verschiebt · rechte Maustaste rahmt ein")
+                if ui
+                    .button("Ansicht zurücksetzen")
+                    .on_hover_text("Zeigt wieder alle ausgewählten Kurven vollständig.")
+                    .clicked()
+                {
+                    self.compare_reset = true;
+                }
+                ui.label(
+                    RichText::new(
+                        "Mausrad zoomt · Ziehen verschiebt · rechte Maustaste rahmt ein",
+                    )
                     .color(muted())
                     .size(10.0),
-            );
+                );
+            });
         });
 
         if let Some(e) = self.compare_error.clone() {
@@ -2319,6 +2682,11 @@ impl App {
                         .color(muted()),
                 );
             });
+            return;
+        }
+
+        if self.compare_view == CompareView::Auswertung {
+            self.auswertung(ui);
             return;
         }
 
@@ -3339,6 +3707,41 @@ mod tests {
 #[cfg(test)]
 mod achsen_tests {
     use super::*;
+
+    /// Datumsrechnung bricht gern an Monats- und Jahreswechseln.
+    #[test]
+    fn heute_und_gestern_werden_benannt() {
+        use chrono::{Duration, Local};
+        let heute = Local::now().date_naive();
+        let gestern = heute - Duration::days(1);
+        assert_eq!(App::tag_text(&heute.format("%Y-%m-%d").to_string()), "Heute");
+        assert_eq!(
+            App::tag_text(&gestern.format("%Y-%m-%d").to_string()),
+            "Gestern"
+        );
+    }
+
+    #[test]
+    fn aeltere_tage_bekommen_ein_datum() {
+        assert_eq!(App::tag_text("2026-01-01"), "01.01.2026");
+        assert_eq!(App::tag_text("2025-12-31"), "31.12.2025");
+    }
+
+    /// Ein Ordnername, der kein Datum ist, darf nicht zum Absturz fuehren.
+    #[test]
+    fn unlesbare_tage_bleiben_stehen() {
+        assert_eq!(App::tag_text("kein-datum"), "kein-datum");
+        assert_eq!(App::tag_text(""), "");
+    }
+
+    #[test]
+    fn entladung_bekommt_ein_minus() {
+        assert_eq!(App::mit_vorzeichen(1832.6, true), "-1832.6");
+        assert_eq!(App::mit_vorzeichen(1832.6, false), "1832.6");
+        // Die Null bekommt keins: "-0.0" sieht nach einem Fehler aus.
+        assert_eq!(App::mit_vorzeichen(0.0, true), "0.0");
+        assert_eq!(App::mit_vorzeichen(0.04, true), "0.0");
+    }
 
     #[test]
     fn zeit_wird_als_stunden_und_minuten_geschrieben() {

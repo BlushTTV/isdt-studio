@@ -339,3 +339,178 @@ mod tests {
         assert!(!r[0].extrapolated && !r[1].extrapolated && r[2].extrapolated);
     }
 }
+
+/// Zusammenfassung aller Durchgaenge, die dasselbe Kuerzel tragen.
+///
+/// Der Zweck des Programms ist das Vergleichen von Zellen, und dafuer
+/// reicht ein Einzelergebnis nicht: zwei Marken mit 1781 und 1760 mAh
+/// unterscheiden sich nicht, wenn beide um hundert schwanken. Deshalb
+/// steht neben dem Mittelwert immer die Streuung.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zusammenfassung {
+    pub kuerzel: String,
+    /// Lade- und Entladedurchgaenge werden nicht vermischt.
+    pub entladen: bool,
+    pub anzahl: usize,
+    pub mah_mittel: f64,
+    /// Standardabweichung der Stichprobe (durch n-1).
+    ///
+    /// `None` bei nur einem Durchgang: aus einem Wert laesst sich keine
+    /// Streuung bestimmen. Eine `0.0` an dieser Stelle waere gelogen --
+    /// sie hiesse "gar keine Schwankung".
+    pub mah_streuung: Option<f64>,
+    pub mah_min: f64,
+    pub mah_max: f64,
+    pub mwh_mittel: f64,
+    pub laufzeit_mittel_s: f64,
+}
+
+impl Zusammenfassung {
+    /// Streuung in Prozent des Mittelwerts.
+    pub fn streuung_prozent(&self) -> Option<f64> {
+        let s = self.mah_streuung?;
+        (self.mah_mittel.abs() > 1e-9).then(|| 100.0 * s / self.mah_mittel)
+    }
+}
+
+/// Fasst Ergebnisse nach Kuerzel zusammen, das groesste Mittel zuerst.
+///
+/// Ergebnisse ohne Kuerzel landen unter „ohne Kürzel" -- sie wegzulassen
+/// waere schlechter, denn dann fehlten sie kommentarlos.
+pub fn zusammenfassen(ergebnisse: &[crate::export::SlotResult]) -> Vec<Zusammenfassung> {
+    use std::collections::BTreeMap;
+
+    let mut gruppen: BTreeMap<(String, bool), Vec<&crate::export::SlotResult>> = BTreeMap::new();
+    for r in ergebnisse {
+        let k = if r.label.trim().is_empty() {
+            "ohne Kürzel".to_string()
+        } else {
+            r.label.trim().to_string()
+        };
+        gruppen.entry((k, r.discharging)).or_default().push(r);
+    }
+
+    let mut out: Vec<Zusammenfassung> = gruppen
+        .into_iter()
+        .map(|((kuerzel, entladen), rs)| {
+            let n = rs.len();
+            let mahs: Vec<f64> = rs.iter().map(|r| r.mah).collect();
+            let mittel = mahs.iter().sum::<f64>() / n as f64;
+            // Durch n-1, nicht durch n: die Laeufe sind eine Stichprobe
+            // aus dem, was diese Zellsorte leisten kann, nicht die
+            // Gesamtheit.
+            let streuung = (n > 1).then(|| {
+                let q: f64 = mahs.iter().map(|m| (m - mittel).powi(2)).sum();
+                (q / (n - 1) as f64).sqrt()
+            });
+            Zusammenfassung {
+                kuerzel,
+                entladen,
+                anzahl: n,
+                mah_mittel: mittel,
+                mah_streuung: streuung,
+                mah_min: mahs.iter().cloned().fold(f64::INFINITY, f64::min),
+                mah_max: mahs.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
+                mwh_mittel: rs.iter().map(|r| r.mwh).sum::<f64>() / n as f64,
+                laufzeit_mittel_s: rs.iter().map(|r| r.runtime_s).sum::<f64>() / n as f64,
+            }
+        })
+        .collect();
+
+    out.sort_by(|a, b| {
+        b.mah_mittel
+            .partial_cmp(&a.mah_mittel)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    out
+}
+
+#[cfg(test)]
+mod zusammenfassung_tests {
+    use super::*;
+    use crate::export::SlotResult;
+
+    fn ergebnis(label: &str, mah: f64, entladen: bool) -> SlotResult {
+        SlotResult {
+            slot: 0,
+            label: label.to_string(),
+            discharging: entladen,
+            u_start_v: 1.5,
+            u_start_load_v: 1.4,
+            u_end_v: 0.9,
+            mah,
+            mwh: mah * 1.2,
+            runtime_s: mah * 10.0,
+            samples: 100,
+            finished_at: String::new(),
+            finish_reason: String::new(),
+            chemistry: String::new(),
+            size: String::new(),
+            resistance_mohm: 0,
+            dev_capacity_mah: 0,
+            dev_energy_mwh: 0,
+            cutoffs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn mittelwert_und_streuung_stimmen() {
+        // 1700, 1800, 1900: Mittel 1800, Stichprobenstreuung 100.
+        let e = [
+            ergebnis("GG", 1700.0, true),
+            ergebnis("GG", 1800.0, true),
+            ergebnis("GG", 1900.0, true),
+        ];
+        let z = zusammenfassen(&e);
+        assert_eq!(z.len(), 1);
+        assert_eq!(z[0].anzahl, 3);
+        assert!((z[0].mah_mittel - 1800.0).abs() < 1e-9);
+        assert!((z[0].mah_streuung.unwrap() - 100.0).abs() < 1e-9);
+        assert!((z[0].mah_min - 1700.0).abs() < 1e-9);
+        assert!((z[0].mah_max - 1900.0).abs() < 1e-9);
+        assert!((z[0].streuung_prozent().unwrap() - 100.0 / 18.0).abs() < 1e-9);
+    }
+
+    /// Aus einem Wert laesst sich keine Streuung bestimmen. Eine 0.0
+    /// waere gelogen -- sie hiesse "gar keine Schwankung".
+    #[test]
+    fn ein_einzelner_lauf_hat_keine_streuung() {
+        let z = zusammenfassen(&[ergebnis("VMP", 1200.0, true)]);
+        assert_eq!(z[0].anzahl, 1);
+        assert_eq!(z[0].mah_streuung, None);
+        assert_eq!(z[0].streuung_prozent(), None);
+    }
+
+    #[test]
+    fn laden_und_entladen_bleiben_getrennt() {
+        let e = [
+            ergebnis("GG", 1800.0, true),
+            ergebnis("GG", 900.0, false),
+        ];
+        let z = zusammenfassen(&e);
+        assert_eq!(z.len(), 2, "ein Lade- und ein Entladedurchgang sind nicht dasselbe");
+        assert!(z[0].entladen, "das groessere Mittel steht oben");
+        assert!(!z[1].entladen);
+    }
+
+    #[test]
+    fn namenlose_laeufe_verschwinden_nicht() {
+        let z = zusammenfassen(&[ergebnis("", 500.0, true), ergebnis("  ", 700.0, true)]);
+        assert_eq!(z.len(), 1);
+        assert_eq!(z[0].kuerzel, "ohne Kürzel");
+        assert_eq!(z[0].anzahl, 2);
+    }
+
+    #[test]
+    fn das_groesste_mittel_steht_oben() {
+        let e = [
+            ergebnis("schwach", 800.0, true),
+            ergebnis("stark", 1900.0, true),
+            ergebnis("mittel", 1300.0, true),
+        ];
+        let z = zusammenfassen(&e);
+        assert_eq!(z[0].kuerzel, "stark");
+        assert_eq!(z[1].kuerzel, "mittel");
+        assert_eq!(z[2].kuerzel, "schwach");
+    }
+}
