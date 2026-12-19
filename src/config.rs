@@ -234,6 +234,20 @@ impl Config {
     }
 
     /// Schreibt die Einstellungen.
+    /// Im Browser gibt es nichts zu schreiben.
+    ///
+    /// `std::fs` laesst sich fuer wasm uebersetzen, scheitert aber zur
+    /// Laufzeit -- und zwar mit "operation not supported on this
+    /// platform", das dann als englische Systemmeldung quer durch die
+    /// deutsche Oberflaeche lief. In der Demo soll ohnehin nichts
+    /// gespeichert werden, also ist das kein Fehler, sondern der
+    /// Normalfall.
+    #[cfg(target_arch = "wasm32")]
+    pub fn save(&self, _dir: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let text = serde_json::to_string_pretty(self)

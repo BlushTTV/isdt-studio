@@ -248,7 +248,7 @@ impl Sampler {
                 }
                 slot.phase = Phase::Running;
                 slot.discharging = true;
-                slot.latest = Some(messwert(&s.roh, u, strom, mah));
+                slot.latest = Some(messwert(&s.roh, u, strom, mah, mwh));
                 s.gesetzt += 1;
             }
 
@@ -267,7 +267,7 @@ impl Sampler {
 }
 
 /// Baut aus einem Kurvenpunkt einen Messwert, wie ihn das Geraet meldete.
-fn messwert(r: &RohSchacht, u: f64, strom: f64, mah: f64) -> Metrics {
+fn messwert(r: &RohSchacht, u: f64, strom: f64, mah: f64, mwh: f64) -> Metrics {
     Metrics {
         channel: r.schacht.saturating_sub(1),
         // 6 ist "entlaedt": die Modustabelle des C4 EVO liegt um eins
@@ -282,8 +282,12 @@ fn messwert(r: &RohSchacht, u: f64, strom: f64, mah: f64) -> Metrics {
         current_a: -strom,
         resistance_mohm: r.widerstand_mohm.unwrap_or(0.0) as u16,
         power_raw: -((u * strom * 1000.0) as i16),
-        energy_mwh: 0,
-        // Das Geraet zaehlt rund 0,911 mal so viel wie die Integration.
+        // Beide Zaehler des Geraets liegen unter der eigenen Rechnung,
+        // die Energie staerker als die Ladung -- das Geraet rechnet
+        // offenbar mit der Spannung an der Last. Die Faktoren sind an
+        // echten Laeufen gemessen. Sie sind nur fuer die Demo
+        // nachgebildet; am Geraet kommen die Zahlen uebertragen an.
+        energy_mwh: (mwh * 0.8334) as i16,
         capacity_raw: (mah * 0.9103) as i32,
         device_time_s: 0,
     }
