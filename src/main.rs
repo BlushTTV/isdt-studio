@@ -12,6 +12,13 @@
 //! ```
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// In der Browser-Fassung faellt die ganze Geraeteschicht weg -- USB-HID
+// ist dort nicht erreichbar. Damit stehen Teile des Quelltexts ungenutzt
+// herum, etwa das Zerlegen der Messwerte. Das ist gewollt und kein
+// Versehen, deshalb hier einmal stumm statt an zwanzig Stellen einzeln.
+// Nativ bleibt die Pruefung scharf, und dort faellt echter toter Code
+// weiterhin auf.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 mod analysis;
 mod config;
@@ -21,6 +28,8 @@ mod demo;
 mod device;
 mod export;
 mod model;
+/// Das Rahmenformat des Geraets. Nur die Geraeteschicht braucht es.
+#[cfg(not(target_arch = "wasm32"))]
 mod protocol;
 mod sampler;
 mod ui;

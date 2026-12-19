@@ -821,15 +821,23 @@ impl App {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 let st = self.sampler.state.lock().unwrap();
+                // In der Demo gibt es keine Abfragezeiten zu messen. Statt
+                // ueberall Nullen zu zeigen, sagt die Zeile, was laeuft.
+                #[cfg(target_arch = "wasm32")]
+                let zeile = "Demo im Browser · aufgezeichneter Lauf, 280-fache \
+                             Geschwindigkeit · kein Gerät"
+                    .to_string();
+                #[cfg(not(target_arch = "wasm32"))]
+                let zeile = format!(
+                    "Durchlauf {:.0} ms von {} ms Takt · Einzelabfrage {:.1} ms · \
+                     neuer Messwert alle {:.0} ms",
+                    st.stats.sweep_ms,
+                    st.sweep.as_millis(),
+                    st.stats.roundtrip_ms,
+                    st.stats.device_update_ms
+                );
                 ui.label(
-                    RichText::new(format!(
-                        "Durchlauf {:.0} ms von {} ms Takt · Einzelabfrage {:.1} ms · \
-                         neuer Messwert alle {:.0} ms",
-                        st.stats.sweep_ms,
-                        st.sweep.as_millis(),
-                        st.stats.roundtrip_ms,
-                        st.stats.device_update_ms
-                    ))
+                    RichText::new(zeile)
                     .color(muted())
                     .size(11.0),
                 )
@@ -995,9 +1003,19 @@ impl App {
                             );
                         }
                         None => {
+                            // Im Browser haengt kein Geraet dran. Wer die
+                            // Seite ohne die Anleitung aufruft, soll das
+                            // sofort sehen und nicht erst vermuten.
+                            #[cfg(target_arch = "wasm32")]
+                            Self::pill(ui, "Demo", est_color());
+                            #[cfg(not(target_arch = "wasm32"))]
                             Self::pill(ui, "zeichnet nicht auf", warn_color());
                             ui.label(
-                                RichText::new(if auto_start {
+                                RichText::new(if cfg!(target_arch = "wasm32") {
+                                    "Aufgezeichneter Lauf vom 18.12.2026, im Zeitraffer \
+                                     abgespielt. Kein Gerät angeschlossen — ein Browser \
+                                     kommt an USB nicht heran."
+                                } else if auto_start {
                                     "Startet von selbst, sobald ein Schacht Strom zieht."
                                 } else {
                                     "Messwerte werden angezeigt, aber nicht gespeichert."
@@ -2290,9 +2308,15 @@ impl App {
                 if self.run_list.is_empty() {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Noch keine gespeicherten Läufe.")
-                            .color(muted())
-                            .size(12.0),
+                        RichText::new(if cfg!(target_arch = "wasm32") {
+                            "In der Demo gibt es keine gespeicherten Läufe: der \
+                             Browser hat kein Dateisystem. Im Programm auf dem \
+                             Rechner stehen hier alle Aufzeichnungen zum Vergleich."
+                        } else {
+                            "Noch keine gespeicherten Läufe."
+                        })
+                        .color(muted())
+                        .size(12.0),
                     );
                     return;
                 }
