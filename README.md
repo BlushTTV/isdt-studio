@@ -36,15 +36,25 @@ Zähler zurücksetzt.
 
 ## Schnellstart
 
+Fertige Dateien für Windows, Linux und macOS liegen unter
+[Releases](https://github.com/BlushTTV/isdt-studio/releases) — herunterladen
+und starten, ohne Installation. Geprüft an echter Hardware ist allerdings nur
+die Windows-Fassung; die anderen beiden bauen sauber durch, standen aber nie an
+einem Gerät.
+
+Oder selbst bauen:
+
 ```
 cargo build --release          # Rust ab Edition 2024 (Toolchain 1.85+)
 isdt-studio --probe            # Gerät kurz prüfen und beenden
 isdt-studio                    # Oberfläche starten
 ```
 
-Unter **Windows** und **macOS** ist nichts vorzubereiten. Unter **Linux**
-werden `libudev-dev` und `pkg-config` zum Bauen gebraucht, dazu eine
-udev-Regel — siehe unten.
+Unter **Windows** ist nichts vorzubereiten. Unter **macOS** ist die Datei
+weder signiert noch notariell beglaubigt — Gatekeeper weist sie beim ersten
+Start ab, öffnen lässt sie sich über Systemeinstellungen › Datenschutz &
+Sicherheit. Unter **Linux** braucht es eine udev-Regel (siehe unten), zum
+Selberbauen zusätzlich `libudev-dev` und `pkg-config`.
 
 > **Nur Lesebefehle.** Bootloader, Firmware schreiben oder prüfen und
 > Rohbefehle sind bewusst nicht umgesetzt: ein Fehlgriff dort macht das Gerät
@@ -541,14 +551,24 @@ and captures the result before the device resets its counters.
 
 ## Quick start
 
+Ready-made binaries for Windows, Linux and macOS are under
+[Releases](https://github.com/BlushTTV/isdt-studio/releases) — download and
+run, no installation. Only the Windows build has been tested against real
+hardware; the other two compile cleanly but have never been connected to a
+device.
+
+Or build it yourself:
+
 ```
 cargo build --release          # Rust from edition 2024 (toolchain 1.85+)
 isdt-studio --probe            # check the device briefly and exit
 isdt-studio                    # start the interface
 ```
 
-On **Windows** and **macOS** there is nothing to prepare. On **Linux**,
-building needs `libudev-dev` and `pkg-config`, plus a udev rule — see below.
+On **Windows** there is nothing to prepare. On **macOS** the binary is neither
+signed nor notarised — Gatekeeper refuses it on first launch; open it via
+System Settings › Privacy & Security. On **Linux** a udev rule is needed (see
+below), and building also needs `libudev-dev` and `pkg-config`.
 
 > **Read commands only.** Entering the bootloader, writing or verifying
 > firmware and raw commands are deliberately not implemented: a slip there
