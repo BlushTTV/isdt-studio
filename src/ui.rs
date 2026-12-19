@@ -706,6 +706,11 @@ impl eframe::App for App {
         // eigenen Takt weiter, auch wenn das Fenster nichts zu tun hat.
         ui.ctx().request_repaint_after(Duration::from_millis(100));
 
+        // Im Browser gibt es keinen Hintergrund-Thread: die Demo rueckt
+        // ihre Wiedergabe hier weiter, einmal je Bild.
+        #[cfg(target_arch = "wasm32")]
+        self.sampler.tick();
+
         self.apply_look(ui.ctx());
         if let Some(v) = self.look.clone() {
             ui.style_mut().visuals = v;
@@ -2160,6 +2165,18 @@ impl App {
     }
 
     fn export_results(&mut self, results: &[export::SlotResult], cutoffs: &[f64]) {
+        // Im Browser gibt es weder Dateidialog noch Dateisystem.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (results, cutoffs);
+            self.status = Some("Die Demo im Browser kann keine Dateien schreiben.".into());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.export_results_nativ(results, cutoffs);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_results_nativ(&mut self, results: &[export::SlotResult], cutoffs: &[f64]) {
         let Some(dir) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
@@ -3649,15 +3666,26 @@ impl App {
             self.sampler.send(Command::SetDecimalComma(comma));
         }
         if pick {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("Wohin die Messungen gespeichert werden")
-                .pick_folder()
+            #[cfg(not(target_arch = "wasm32"))]
+            self.speicherort_waehlen();
+            #[cfg(target_arch = "wasm32")]
             {
-                self.runs_dir = dir.clone();
-                self.refresh_runs();
-                self.sampler.send(Command::SetRunsDir(dir));
-                self.status = Some("Neuer Speicherort gilt ab dem nächsten Lauf".into());
+                self.status = Some("Die Demo im Browser hat keinen Speicherort.".into());
             }
+        }
+    }
+
+    /// Fragt den Benutzer nach einem neuen Ordner fuer die Messungen.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn speicherort_waehlen(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("Wohin die Messungen gespeichert werden")
+            .pick_folder()
+        {
+            self.runs_dir = dir.clone();
+            self.refresh_runs();
+            self.sampler.send(Command::SetRunsDir(dir));
+            self.status = Some("Neuer Speicherort gilt ab dem nächsten Lauf".into());
         }
     }
 
@@ -3899,6 +3927,7 @@ fn describe_slots(model: &str, channels: u8) -> String {
 }
 
 /// Oeffnet einen Ordner im Dateimanager des jeweiligen Systems.
+#[cfg(not(target_arch = "wasm32"))]
 fn open_folder(path: &PathBuf) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     let program = "explorer";
@@ -3908,6 +3937,14 @@ fn open_folder(path: &PathBuf) -> std::io::Result<()> {
     let program = "xdg-open";
 
     std::process::Command::new(program).arg(path).spawn().map(|_| ())
+}
+
+/// Im Browser gibt es keinen Dateimanager. Die Knoepfe, die hier landen,
+/// sind in der Demo ohnehin ohne Ziel -- der Aufruf tut einfach nichts,
+/// statt jede Aufrufstelle mit einer Fallunterscheidung zu versehen.
+#[cfg(target_arch = "wasm32")]
+fn open_folder(_path: &PathBuf) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]

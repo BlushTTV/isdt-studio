@@ -1,0 +1,102 @@
+# Baut die Browser-Demo und veroeffentlicht sie auf GitHub Pages.
+#
+# Die Demo ist dasselbe Programm, nur fuer WebAssembly uebersetzt. Ein
+# Ladegeraet ist im Browser nicht erreichbar -- dort spielt src/demo.rs
+# einen aufgezeichneten Lauf ab.
+
+name: Demo veroeffentlichen
+
+on:
+  push:
+    branches: [main]
+    # Nur bauen, wenn sich am Programm oder an der Seite etwas aendert.
+    # Eine Aenderung an der Anleitung braucht keinen Durchlauf.
+    paths:
+      - 'src/**'
+      - 'demo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'index.html'
+      - 'Trunk.toml'
+      - '.github/workflows/demo.yml'
+  workflow_dispatch:
+
+# Nur lesen, plus was Pages zum Veroeffentlichen braucht.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Laeuft ein Durchlauf noch, waehrend der naechste kommt, gewinnt der
+# neuere. Zwei gleichzeitige Veroeffentlichungen vertraegt Pages nicht.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust mit WebAssembly-Ziel
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Zwischenstaende wiederverwenden
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: demo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: demo-${{ runner.os }}-
+
+      - name: Trunk holen
+        run: |
+          # Die fertige Binaerdatei statt `cargo install trunk`: das
+          # spart jedes Mal mehrere Minuten Uebersetzungszeit.
+          V=0.22.2
+          curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/v${V}/trunk-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xzf - -C /usr/local/bin trunk
+          trunk --version
+
+      - name: Demo bauen
+        env:
+          # Ohne das steht der Pfad des Laufrechners in der fertigen
+          # Datei. In etwas, das veroeffentlicht wird, hat er nichts
+          # verloren. Siehe den Hinweis in Cargo.toml.
+          RUSTFLAGS: --remap-path-prefix=/home/runner=/build
+        run: |
+          # GitHub Pages liefert Projektseiten unter /<repo>/ aus.
+          trunk build --release --public-url "/${GITHUB_REPOSITORY#*/}/"
+
+      - name: Auf Laufrechner-Pfade pruefen
+        run: |
+          # Dasselbe Sieb wie bei den Releases: lieber den Durchlauf
+          # abbrechen als einen Pfad veroeffentlichen.
+          TREFFER=$(grep -rlaE '/home/runner|/Users/runner|C:\\Users\\runneradmin' dist/ || true)
+          if [ -n "$TREFFER" ]; then
+            echo "Laufrechner-Pfade gefunden in:"; echo "$TREFFER"
+            exit 1
+          fi
+          echo "Keine Laufrechner-Pfade in dist/."
+          du -sh dist; ls -la dist
+
+      - name: 404 auf die Demo zeigen lassen
+        run: cp dist/index.html dist/404.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  veroeffentlichen:
+    needs: bauen
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

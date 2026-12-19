@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <title>ISDT Studio — Demo</title>
+  <meta name="description"
+    content="Browser-Demo von ISDT Studio: ein aufgezeichneter Entladelauf, abgespielt in der echten Oberfläche. Kein Ladegerät nötig." />
+
+  <!-- Trunk baut das Rust-Programm hierher. -->
+  <link data-trunk rel="rust" data-wasm-opt="z" />
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #11131a;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+    }
+
+    /* Bis das Programm geladen ist. Danach deckt die Zeichenfläche es zu. */
+    #laedt {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.1rem;
+      color: #c9cfdb;
+      text-align: center;
+      padding: 1.5rem;
+    }
+
+    #laedt h1 {
+      margin: 0;
+      font-size: 1.4rem;
+      font-weight: 600;
+      letter-spacing: .01em;
+    }
+
+    #laedt p {
+      margin: 0;
+      font-size: .92rem;
+      color: #8e97a8;
+      max-width: 30rem;
+      line-height: 1.5;
+    }
+
+    .balken {
+      width: 11rem;
+      height: 3px;
+      border-radius: 2px;
+      background: #262b36;
+      overflow: hidden;
+    }
+
+    .balken i {
+      display: block;
+      height: 100%;
+      width: 40%;
+      border-radius: 2px;
+      background: #4c8dff;
+      animation: wandern 1.1s ease-in-out infinite;
+    }
+
+    @keyframes wandern {
+      0% {
+        transform: translateX(-100%);
+      }
+
+      100% {
+        transform: translateX(350%);
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="zeichenflaeche"></canvas>
+
+  <div id="laedt">
+    <h1>ISDT Studio</h1>
+    <div class="balken"><i></i></div>
+    <p>
+      Die Demo wird geladen — etwa 10 MB. Beim ersten Mal dauert das einen
+      Moment, danach liegt sie im Zwischenspeicher des Browsers.
+    </p>
+    <noscript>
+      <p>Für die Demo wird JavaScript benötigt.</p>
+    </noscript>
+  </div>
+
+  <script>
+    // Den Ladehinweis wegnehmen, sobald das Programm zeichnet. Trunk
+    // meldet das nicht, also wird einfach auf das erste Bild gewartet.
+    const flaeche = document.getElementById('zeichenflaeche');
+    const hinweis = document.getElementById('laedt');
+    const pruefen = setInterval(() => {
+      if (flaeche.width > 0 && flaeche.height > 0) {
+        hinweis.remove();
+        clearInterval(pruefen);
+      }
+    }, 150);
+    // Nach einer Minute aufgeben, damit der Hinweis nicht ewig steht.
+    setTimeout(() => clearInterval(pruefen), 60000);
+  </script>
+</body>
+
+</html>

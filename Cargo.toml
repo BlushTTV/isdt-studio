@@ -15,10 +15,22 @@ anyhow = "1.0.105"
 chrono = "0.4.46"
 eframe = "0.37"
 egui_plot = "0.38"
-hidapi = "2.6.7"
-rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+
+# Nur auf dem Rechner: hidapi ist eine C-Bibliothek fuer die HID-Treiber
+# des Betriebssystems, und rfd oeffnet den Dateidialog des Systems.
+# Beides gibt es im Browser nicht.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+hidapi = "2.6.7"
+rfd = "0.18.0"
+
+# Nur im Browser: Einstiegspunkt, Zeichenflaeche und lesbare Abstuerze.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Window", "Element", "HtmlCanvasElement"] }
+console_error_panic_hook = "0.1"
 
 [profile.release]
 # Kleineres Programm: ueber Kistengrenzen hinweg optimieren, keine

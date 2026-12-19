@@ -15,6 +15,9 @@
 
 mod analysis;
 mod config;
+/// Nur im Browser: spielt einen aufgezeichneten Lauf ab.
+#[cfg(target_arch = "wasm32")]
+mod demo;
 mod device;
 mod export;
 mod model;
@@ -24,10 +27,57 @@ mod ui;
 
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 use anyhow::Result;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::device::Charger;
 
+/// Einstieg im Browser.
+///
+/// Dort gibt es kein Fenster, das sich oeffnen liesse, und keine
+/// Befehlszeile: eframe haengt sich an eine Zeichenflaeche im HTML.
+/// Ein Geraet ist nicht erreichbar -- der Browser kommt an USB-HID
+/// nicht heran --, deshalb spielt die Demo einen aufgezeichneten Lauf
+/// ab. Siehe `sampler::Sampler::start` in der Browser-Fassung.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    // Ohne das meldet ein Absturz in der Konsole nur "unreachable".
+    console_error_panic_hook::set_once();
+
+    let web_options = eframe::WebOptions::default();
+    wasm_bindgen_futures::spawn_local(async {
+        use eframe::wasm_bindgen::JsCast as _;
+        let flaeche = web_sys::window()
+            .expect("kein window")
+            .document()
+            .expect("kein document")
+            .get_element_by_id("zeichenflaeche")
+            .expect("Zeichenflaeche nicht gefunden")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("Element ist keine Zeichenflaeche");
+
+        let ergebnis = eframe::WebRunner::new()
+            .start(
+                flaeche,
+                web_options,
+                Box::new(|cc| {
+                    // Im Browser gibt es kein Dateisystem. Die Pfade
+                    // bleiben leer; was sie laedt, faellt auf die
+                    // eingebauten Werte zurueck.
+                    let leer = PathBuf::new();
+                    let cfg = crate::config::Config::default();
+                    Ok(Box::new(ui::App::new(cc, leer.clone(), leer, cfg)))
+                }),
+            )
+            .await;
+        if let Err(e) = ergebnis {
+            web_sys::console::error_1(&format!("Start fehlgeschlagen: {e:?}").into());
+        }
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
@@ -75,6 +125,7 @@ fn main() -> Result<()> {
     .map_err(|e| anyhow::anyhow!("Fenster liess sich nicht oeffnen: {e}"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn print_help() {
     println!(
         "ISDT Studio -- Messen und Auswerten mit ISDT-Ladegeraeten\n\
@@ -90,6 +141,7 @@ fn print_help() {
 }
 
 /// Der Ordner des Programms, je nach System an der ueblichen Stelle.
+#[cfg(not(target_arch = "wasm32"))]
 fn app_dir() -> PathBuf {
     let base = if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA").map(PathBuf::from)
@@ -107,11 +159,13 @@ fn app_dir() -> PathBuf {
 }
 
 /// Wo die Laeufe abgelegt werden.
+#[cfg(not(target_arch = "wasm32"))]
 fn default_runs_dir() -> PathBuf {
     app_dir().join("laeufe")
 }
 
 /// Kurzer Hardwaretest ohne Oberflaeche.
+#[cfg(not(target_arch = "wasm32"))]
 fn probe() -> Result<()> {
     let found = device::find_devices()?;
     println!("Gefundene Geraete: {}", found.len());

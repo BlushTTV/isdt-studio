@@ -1,6 +1,10 @@
 # Was Cargo beim Bauen anlegt.
 /target/
 
+# Die gebaute Browser-Demo. Entsteht aus dem Quelltext und wird von der
+# Werkbank nach GitHub Pages geschoben, nicht aus dem Repository.
+/dist/
+
 # Das fertige Programm. 12 MB, und bei jeder Aenderung komplett neu --
 # das gehoert zu einem Release, nicht in die Quelltextgeschichte.
 /isdt-studio.exe

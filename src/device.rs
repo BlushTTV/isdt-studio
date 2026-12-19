@@ -6,13 +6,22 @@
 //! bewusst **nicht** umgesetzt. Ein Fehlgriff dort macht das Geraet
 //! unbrauchbar, und fuer das Messen und Auswerten braucht es sie nicht.
 
-use std::time::{Duration, Instant};
+// Der USB-Teil dieser Datei faellt im Browser weg: hidapi spricht die
+// HID-Treiber des Betriebssystems an, die es dort nicht gibt. Was
+// bleibt, sind die reinen Modellauskuenfte weiter unten -- die braucht
+// die Oberflaeche auch in der Demo.
+#[cfg(not(target_arch = "wasm32"))]
+mod usb {
+    pub(crate) use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
-use hidapi::{HidApi, HidDevice};
+    pub(crate) use anyhow::{anyhow, Context, Result};
+    pub(crate) use hidapi::{HidApi, HidDevice};
 
-use crate::model::{parse_device_info, parse_metrics, DeviceInfo, Metrics};
-use crate::protocol::{self, PacketAssembler, FRAME_SIZE};
+    pub(crate) use crate::model::{parse_device_info, parse_metrics, DeviceInfo, Metrics};
+    pub(crate) use crate::protocol::{self, PacketAssembler, FRAME_SIZE};
+}
+#[cfg(not(target_arch = "wasm32"))]
+use usb::*;
 
 /// Hersteller-Kennung von ISDT.
 pub const ISDT_VID: u16 = 0x28E9;
@@ -20,11 +29,14 @@ pub const ISDT_VID: u16 = 0x28E9;
 pub const ISDT_PID: u16 = 0x028A;
 
 /// Wie lange auf einen einzelnen Rahmen gewartet wird.
+#[cfg(not(target_arch = "wasm32"))]
 const READ_TIMEOUT: Duration = Duration::from_millis(250);
 /// Wie lange insgesamt auf ein vollstaendiges Paket gewartet wird.
+#[cfg(not(target_arch = "wasm32"))]
 const PACKET_TIMEOUT: Duration = Duration::from_millis(600);
 
 /// Ein gefundenes Geraet.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundDevice {
     pub path: String,
@@ -35,6 +47,7 @@ pub struct FoundDevice {
     pub serial: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl FoundDevice {
     fn from_hid(d: &hidapi::DeviceInfo) -> Self {
         Self {
@@ -62,6 +75,7 @@ impl FoundDevice {
 }
 
 /// Listet angeschlossene ISDT-Geraete auf.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn find_devices() -> Result<Vec<FoundDevice>> {
     let api = HidApi::new().context("HID-Schnittstelle liess sich nicht oeffnen")?;
     let mut out: Vec<FoundDevice> = api
@@ -107,6 +121,7 @@ pub fn channels_for_model(model: &str) -> u8 {
 }
 
 /// Eine offene Verbindung zum Ladegeraet.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Charger {
     device: HidDevice,
     /// Kurzbezeichnung des geoeffneten Geraets, fuer das Protokoll.
@@ -120,6 +135,7 @@ pub struct Charger {
     pub last_roundtrip: Duration,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Charger {
     /// Oeffnet das erste gefundene ISDT-Geraet.
     pub fn open_first() -> Result<Self> {
@@ -279,7 +295,7 @@ impl Charger {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

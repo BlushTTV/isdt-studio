@@ -1,0 +1,14 @@
+# Bau-Einstellungen fuer die Browser-Demo.
+#
+# Oertlich reicht `trunk serve`; die veroeffentlichte Fassung baut die
+# Werkbank in .github/workflows/demo.yml und setzt dort zusaetzlich
+# --public-url, weil GitHub Pages das Projekt unter einem Unterpfad
+# ausliefert und die Verweise sonst ins Leere zeigen.
+
+[build]
+target = "index.html"
+dist = "dist"
+
+[serve]
+port = 8080
+open = false

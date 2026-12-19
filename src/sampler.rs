@@ -21,17 +21,35 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
 
 use crate::analysis::{evaluate_all, Sample};
-use crate::device::{channels_for_model, Charger};
-use crate::export::{RunReport, RunWriter, SlotResult};
+use crate::export::SlotResult;
 use crate::model::{DeviceInfo, Metrics};
+
+// Der Motor -- Hintergrund-Thread, Geraeteverkehr, Schreiben der
+// Dateien -- faellt im Browser weg. Die Datentypen darueber bleiben,
+// denn die Oberflaeche zeigt in der Demo dieselben Karten und Kurven.
+#[cfg(not(target_arch = "wasm32"))]
+use motor::*;
+#[cfg(not(target_arch = "wasm32"))]
+mod motor {
+    pub(crate) use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+    pub(crate) use std::thread::{self, JoinHandle};
+
+    pub(crate) use crate::device::{channels_for_model, Charger};
+    pub(crate) use crate::export::{RunReport, RunWriter};
+}
+
+/// Im Browser kommt der Sampler aus [`crate::demo`]: gleiche
+/// Schnittstelle, aber statt eines Geraets wird ein aufgezeichneter
+/// Lauf abgespielt.
+#[cfg(target_arch = "wasm32")]
+pub use crate::demo::Sampler;
 
 /// Voreingestellte Dauer eines Abfragedurchlaufs.
 pub const DEFAULT_SWEEP: Duration = Duration::from_millis(200);
@@ -113,7 +131,7 @@ pub struct SlotState {
 }
 
 impl SlotState {
-    fn new(slot: u8) -> Self {
+    pub(crate) fn new(slot: u8) -> Self {
         Self {
             slot,
             label: String::new(),
@@ -314,7 +332,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    fn new(runs_dir: PathBuf) -> Self {
+    pub(crate) fn new(runs_dir: PathBuf) -> Self {
         Self {
             connected: false,
             error: None,
@@ -385,6 +403,7 @@ pub enum Command {
     Shutdown,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Der Hintergrund-Sampler.
 pub struct Sampler {
     pub state: Arc<Mutex<AppState>>,
@@ -392,6 +411,7 @@ pub struct Sampler {
     handle: Option<JoinHandle<()>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Sampler {
     /// Startet den Hintergrund-Thread.
     pub fn start(runs_dir: PathBuf) -> Self {
@@ -414,6 +434,7 @@ impl Sampler {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Sampler {
     fn drop(&mut self) {
         let _ = self.tx.send(Command::Shutdown);
@@ -424,6 +445,7 @@ impl Drop for Sampler {
 }
 
 /// Gleitender Mittelwert.
+#[cfg(not(target_arch = "wasm32"))]
 fn smooth(old: f64, new: f64) -> f64 {
     if old <= 0.0 {
         new
@@ -432,6 +454,7 @@ fn smooth(old: f64, new: f64) -> f64 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
     let mut charger: Option<Charger> = None;
     let mut writer: Option<RunWriter> = None;
@@ -609,6 +632,7 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn process_readings(
     state: &Arc<Mutex<AppState>>,
     writer: &mut Option<RunWriter>,
@@ -788,6 +812,7 @@ fn process_readings(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn build_row(run_id: &str, slot: &SlotState, m: &Metrics) -> Vec<String> {
     let (mode, _) = m.mode_text();
     let (chem, _) = m.chemistry_text();
@@ -818,6 +843,7 @@ fn build_row(run_id: &str, slot: &SlotState, m: &Metrics) -> Vec<String> {
     ]
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn save_report(state: &Arc<Mutex<AppState>>, writer: &Option<RunWriter>) {
     let Some(w) = writer else { return };
     let st = state.lock().unwrap();
@@ -848,6 +874,7 @@ fn save_report(state: &Arc<Mutex<AppState>>, writer: &Option<RunWriter>) {
 ///
 /// `automatic` steuert nur, was im Protokoll steht. Laeuft schon einer,
 /// wird er vorher sauber geschlossen, statt die offene Datei zu verlieren.
+#[cfg(not(target_arch = "wasm32"))]
 fn start_run(
     state: &Arc<Mutex<AppState>>,
     writer: &mut Option<RunWriter>,
@@ -893,6 +920,7 @@ fn start_run(
 }
 
 /// Schliesst den laufenden Durchgang ab und schreibt die Ergebnisse.
+#[cfg(not(target_arch = "wasm32"))]
 fn stop_run(state: &Arc<Mutex<AppState>>, writer: &mut Option<RunWriter>, automatic: bool) {
     {
         let mut st = state.lock().unwrap();
@@ -927,6 +955,7 @@ fn stop_run(state: &Arc<Mutex<AppState>>, writer: &mut Option<RunWriter>, automa
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn handle_command(
     cmd: Command,
     state: &Arc<Mutex<AppState>>,
@@ -1026,7 +1055,7 @@ fn handle_command(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
