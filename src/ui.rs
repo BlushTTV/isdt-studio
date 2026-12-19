@@ -32,6 +32,23 @@ const SLOT_COLORS: [Color32; 8] = [
 /// wird einmal je Bild, gelesen ohne Sperre.
 static LIGHT: AtomicBool = AtomicBool::new(false);
 static ACCENT: AtomicU8 = AtomicU8::new(0);
+/// Ob die Oberflaeche fuer den Finger gebaut wird.
+///
+/// Wie LIGHT und ACCENT ein globaler Schalter und kein Parameter: die
+/// Groessen werden in Zeichenfunktionen tief im Baum gebraucht, und ein
+/// zusaetzliches Argument durch jede davon zu reichen brachte nichts
+/// ausser Rauschen.
+static TOUCH: AtomicBool = AtomicBool::new(false);
+
+/// Ob der Touch-Modus an ist.
+fn touch() -> bool {
+    TOUCH.load(Ordering::Relaxed)
+}
+
+/// Waehlt zwischen einem Wert fuer die Maus und einem fuer den Finger.
+fn tw<T>(maus: T, finger: T) -> T {
+    if touch() { finger } else { maus }
+}
 
 fn is_light() -> bool {
     LIGHT.load(Ordering::Relaxed)
@@ -122,6 +139,9 @@ fn track_fill() -> Color32 {
 
 /// Breite einer Schachtkarte.
 const CARD_W: f32 = 268.0;
+/// Kartenbreite fuer den Finger. Breiter, weil die Zahlen groesser
+/// werden und sonst umbrechen.
+const CARD_W_TOUCH: f32 = 330.0;
 
 /// Hoehe, die eine Reihe Schachtkarten braucht.
 const CARD_H: f32 = 196.0;
@@ -224,6 +244,13 @@ pub struct App {
     compare_view: CompareView,
     /// Lauf, der gerade umbenannt wird.
     rename: Option<Umbenennen>,
+    /// Angetippte Erklaerung, die als Fenster offen steht.
+    ///
+    /// Am Beruehrungsbildschirm gibt es kein Schweben, also waere alles,
+    /// was nur im Hinweisfeld steht, dort unerreichbar. Im Touch-Modus
+    /// wird aus dem Hinweis deshalb ein Fenster, das sich antippen
+    /// laesst.
+    hinweis: Option<(String, String)>,
     /// Lauf, dessen Loeschung gerade bestaetigt werden soll.
     ///
     /// Geloescht wird erst nach ausdruecklicher Rueckfrage: die Messdaten
@@ -252,7 +279,7 @@ pub struct App {
     /// nicht bei jedem Bild die Datei neu zu schreiben.
     last_save: Instant,
     /// Zuletzt angewandtes Aussehen; verhindert unnoetige Neuaufbauten.
-    applied_look: Option<(bool, Accent, f32, bool)>,
+    applied_look: Option<(bool, Accent, f32, bool, bool)>,
     /// Die berechneten Farben, jedes Bild auf die Wurzel gelegt.
     ///
     /// Ueber den Zusammenhang allein geht es nicht: eframe baut die
@@ -347,6 +374,7 @@ impl App {
             delete_candidate: None,
             compare_view: CompareView::Kurven,
             rename: None,
+            hinweis: None,
             loaded: Vec::new(),
             compare_x: XAxis::Capacity,
             compare_error: None,
@@ -376,6 +404,7 @@ impl App {
             self.cfg.accent,
             self.cfg.font_scale,
             self.cfg.rounded,
+            self.cfg.touch,
         );
         if self.applied_look == Some(want) {
             return;
@@ -383,6 +412,7 @@ impl App {
         self.applied_look = Some(want);
 
         LIGHT.store(self.cfg.light_theme, Ordering::Relaxed);
+        TOUCH.store(self.cfg.touch, Ordering::Relaxed);
         ACCENT.store(
             Accent::ALL
                 .iter()
@@ -441,6 +471,37 @@ impl App {
         ctx.set_visuals_of(egui::Theme::Dark, v.clone());
         ctx.set_visuals_of(egui::Theme::Light, v.clone());
         ctx.set_zoom_factor(self.cfg.font_scale);
+
+        // Finger sind ungenauer als ein Mauszeiger. Die Zahlen hier
+        // folgen der ueblichen Empfehlung von rund 9 mm Kantenlaenge
+        // fuer eine Schaltflaeche; bei den 44 Punkten unten kommt die
+        // Oberflaechengroesse noch obendrauf.
+        ctx.all_styles_mut(|st| {
+            let sp = &mut st.spacing;
+            if self.cfg.touch {
+                sp.item_spacing = egui::vec2(10.0, 10.0);
+                sp.button_padding = egui::vec2(14.0, 10.0);
+                sp.interact_size.y = 44.0;
+                sp.icon_width = 010.0 + 14.0;
+                sp.icon_width_inner = 16.0;
+                sp.slider_width = 220.0;
+                sp.scroll.bar_width = 18.0;
+                // Ein Griff, der kuerzer ist als eine Fingerkuppe,
+                // laesst sich nicht fassen.
+                sp.scroll.handle_min_length = 48.0;
+                sp.scroll.floating = false;
+            } else {
+                let vor = egui::style::Spacing::default();
+                sp.item_spacing = vor.item_spacing;
+                sp.button_padding = vor.button_padding;
+                sp.interact_size.y = vor.interact_size.y;
+                sp.icon_width = vor.icon_width;
+                sp.icon_width_inner = vor.icon_width_inner;
+                sp.slider_width = vor.slider_width;
+                sp.scroll = vor.scroll;
+            }
+        });
+
         self.look = Some(v);
     }
 
@@ -790,6 +851,7 @@ impl App {
     // -- Live ----------------------------------------------------------
 
     fn live_tab(&mut self, ui: &mut Ui) {
+        self.hinweis_fenster(ui);
         let (slots, run, err, model, auto_start) = {
             let st = self.sampler.state.lock().unwrap();
             (
@@ -815,7 +877,8 @@ impl App {
         // Dass die Karten in einer eigenen Flaeche liegen, hat noch einen
         // zweiten Grund: ihr Scrollbereich verschluckt das Mausrad. Lage
         // der Graph darin, kaeme das Zoomen nie bei ihm an.
-        let cols = ((ui.available_width() / (CARD_W + 14.0)).floor() as usize).max(1);
+        let breite = tw(CARD_W, CARD_W_TOUCH);
+        let cols = ((ui.available_width() / (breite + 14.0)).floor() as usize).max(1);
         let rows = slots.len().div_ceil(cols);
 
         // Dem Graphen bleibt immer so viel, dass er noch etwas zeigt; was
@@ -870,6 +933,12 @@ impl App {
         let mut fertig = 0;
         let mut mah = 0.0;
         let mut mwh = 0.0;
+        // Die Summe bekommt nur dann ein Minus, wenn alles, was dazu
+        // beitraegt, eine Entladung ist. Laeuft daneben eine Ladung,
+        // waere ein einzelnes Vorzeichen fuer die Summe schlicht
+        // falsch -- dann steht der Betrag da, und wie viel in welche
+        // Richtung geht, zeigen die Karten.
+        let mut nur_entladen = true;
         for s in slots {
             let active = s.phase == Phase::Running;
             let charging = s.latest.as_ref().is_some_and(|m| m.is_charging());
@@ -884,6 +953,9 @@ impl App {
             }
             mah += s.mah;
             mwh += s.mwh;
+            if s.mah > 0.05 && !s.discharging {
+                nur_entladen = false;
+            }
         }
 
         egui::Frame::new()
@@ -920,12 +992,21 @@ impl App {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("{mah:.1} mAh · {mwh:.1} mWh"))
+                            RichText::new(format!(
+                                "{} mAh · {} mWh",
+                                Self::mit_vorzeichen(mah, nur_entladen),
+                                Self::mit_vorzeichen(mwh, nur_entladen)
+                            ))
                                 .color(accent())
                                 .strong()
                                 .size(13.0),
                         )
-                        .on_hover_text("Summe über alle Schächte in dieser Sitzung.");
+                        .on_hover_text(
+                            "Summe über alle Schächte in dieser Sitzung. Das Minus \
+                             steht nur, wenn ausschließlich entladen wird -- bei \
+                             gemischter Richtung wäre ein Vorzeichen für die Summe \
+                             falsch.",
+                        );
                         ui.add_space(10.0);
                         for (n, text, col) in [
                             (entladen, "entlädt", SLOT_COLORS[0]),
@@ -1226,6 +1307,9 @@ impl App {
     ) -> f32 {
         let color = SLOT_COLORS[s.slot as usize % SLOT_COLORS.len()];
         let idx = s.slot as usize;
+        // Wird in den Zeichenschleifen gesetzt und erst danach nach
+        // `self` uebernommen: `self` ist hier schon ausgeliehen.
+        let mut neuer_hinweis: Option<(String, String)> = None;
 
         let (u, i, temp, res, chem, size, empty, charging, progress, mode_hint) =
             match s.latest.as_ref() {
@@ -1273,7 +1357,7 @@ impl App {
                 // Zellen ordnen ihren Inhalt waagerecht an. Ohne dieses
                 // `vertical` stuende die ganze Karte in einer Reihe.
                 ui.vertical(|ui| {
-                    ui.set_width(CARD_W);
+                    ui.set_width(tw(CARD_W, CARD_W_TOUCH));
 
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
@@ -1306,7 +1390,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
-                            ui.set_width(CARD_W - 24.0);
+                            ui.set_width(tw(CARD_W, CARD_W_TOUCH) - 24.0);
 
                             if idx < self.labels.len() {
                                 let before = self.labels[idx].clone();
@@ -1406,7 +1490,7 @@ impl App {
                             // Breite wird hier einmal ausgerechnet und an
                             // jede Zelle weitergereicht, damit alle vier
                             // Spalten der Karte buendig stehen.
-                            let halb = (CARD_W - 24.0 - 8.0) / 2.0;
+                            let halb = (tw(CARD_W, CARD_W_TOUCH) - 24.0 - 8.0) / 2.0;
                             ui.spacing_mut().item_spacing.y = 4.0;
 
                             // Das Geraet zaehlt selbst mit, und zwar rund
@@ -1416,30 +1500,38 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 let ent = s.discharging;
-                                Self::kv(
-                                    ui,
-                                    halb,
-                                    "mAh",
-                                    &Self::mit_vorzeichen(s.mah, ent),
-                                )
-                                .on_hover_text(Self::counter_hint(
-                                    s.mah,
-                                    f64::from(s.dev_capacity_mah),
-                                    "mAh",
-                                    ent,
-                                ));
-                                Self::kv(
-                                    ui,
-                                    halb,
-                                    "mWh",
-                                    &Self::mit_vorzeichen(s.mwh, ent),
-                                )
-                                .on_hover_text(Self::counter_hint(
-                                    s.mwh,
-                                    f64::from(s.dev_energy_mwh),
-                                    "mWh",
-                                    ent,
-                                ));
+                                Self::mit_hinweis(
+                                    &mut neuer_hinweis,
+                                    Self::kv(
+                                        ui,
+                                        halb,
+                                        "mAh",
+                                        &Self::mit_vorzeichen(s.mah, ent),
+                                    ),
+                                    "Kapazität",
+                                    &Self::counter_hint(
+                                        s.mah,
+                                        f64::from(s.dev_capacity_mah),
+                                        "mAh",
+                                        ent,
+                                    ),
+                                );
+                                Self::mit_hinweis(
+                                    &mut neuer_hinweis,
+                                    Self::kv(
+                                        ui,
+                                        halb,
+                                        "mWh",
+                                        &Self::mit_vorzeichen(s.mwh, ent),
+                                    ),
+                                    "Energie",
+                                    &Self::counter_hint(
+                                        s.mwh,
+                                        f64::from(s.dev_energy_mwh),
+                                        "mWh",
+                                        ent,
+                                    ),
+                                );
                             });
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -1458,7 +1550,7 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 Self::kv(ui, halb, "Temperatur", &format!("{temp} °C"));
-                                Self::kv(
+                                let ri = Self::kv(
                                     ui,
                                     halb,
                                     "Ri",
@@ -1467,9 +1559,20 @@ impl App {
                                     } else {
                                         "–".into()
                                     },
-                                )
-                                .on_hover_text(RESISTANCE_HINT);
+                                );
+                                Self::mit_hinweis(
+                                    &mut neuer_hinweis,
+                                    ri,
+                                    "Innenwiderstand",
+                                    RESISTANCE_HINT,
+                                );
                             });
+                            // Am Finger eine Zeile weniger. Die Groesse
+                            // steht schon im Kartenkopf, und die Zahl der
+                            // Messpunkte ist reine Diagnose -- auf einem
+                            // Kassenbildschirm kostet sie nur Platz, den
+                            // die wichtigen Zahlen brauchen.
+                            if !touch() {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 Self::kv(
@@ -1487,6 +1590,7 @@ impl App {
                                 );
                                 Self::kv(ui, halb, "Punkte", &format!("{}", s.curve.len()));
                             });
+                            }
 
                             if s.phase == Phase::Done {
                                 ui.add_space(4.0);
@@ -1524,6 +1628,9 @@ impl App {
             2,
             color,
         );
+        if neuer_hinweis.is_some() {
+            self.hinweis = neuer_hinweis;
+        }
         r.height()
     }
 
@@ -1549,6 +1656,10 @@ impl App {
 
     /// Breite der Bezeichnungsspalte in einer Kartenzeile.
     const KV_LABEL_W: f32 = 52.0;
+    /// Am Finger breiter: bei 72 lief „Temperatur" in die Wertspalte
+    /// hinein, und die rechte Haelfte der Karte stand nicht mehr
+    /// buendig. 88 traegt das laengste Wort.
+    const KV_LABEL_W_TOUCH: f32 = 88.0;
 
     /// Eine Zelle „Bezeichnung  Wert" mit fester Breite.
     ///
@@ -1559,22 +1670,78 @@ impl App {
     /// Zeile woanders. Hier ist beides fest: jede Zelle gleich breit,
     /// die Bezeichnung darin auch. Damit stehen alle vier Spalten der
     /// Karte auf einer Linie, egal wie lang die Texte sind.
+    /// Haengt eine Erklaerung an ein Bedienelement.
+    ///
+    /// Mit der Maus das gewohnte Hinweisfeld. Am Finger gibt es kein
+    /// Schweben, darum wird daraus ein Tippziel: der Hinweis kommt als
+    /// Fenster, das sich wieder schliessen laesst.
+    fn mit_hinweis(
+        ziel: &mut Option<(String, String)>,
+        antwort: egui::Response,
+        titel: &str,
+        text: &str,
+    ) {
+        if touch() {
+            if antwort.clicked() {
+                *ziel = Some((titel.to_string(), text.to_string()));
+            }
+        } else {
+            antwort.on_hover_text(text);
+        }
+    }
+
+    /// Das Fenster fuer eine angetippte Erklaerung.
+    fn hinweis_fenster(&mut self, ui: &mut Ui) {
+        let Some((titel, text)) = self.hinweis.clone() else {
+            return;
+        };
+        let mut zu = false;
+        egui::Modal::new(egui::Id::unique("hinweis")).show(ui.ctx(), |ui| {
+            ui.set_width(tw(420.0, 520.0));
+            ui.heading(&titel);
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical()
+                .max_height(tw(360.0, 420.0))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(&text).size(tw(12.0, 15.0)));
+                });
+            ui.add_space(12.0);
+            if ui
+                .add_sized(
+                    [ui.available_width(), tw(26.0, 46.0)],
+                    egui::Button::new(RichText::new("Schließen").strong()),
+                )
+                .clicked()
+            {
+                zu = true;
+            }
+        });
+        if zu {
+            self.hinweis = None;
+        }
+    }
+
+    fn kv_label_w() -> f32 {
+        tw(Self::KV_LABEL_W, Self::KV_LABEL_W_TOUCH)
+    }
+
     fn kv(ui: &mut Ui, w: f32, k: &str, v: &str) -> egui::Response {
+        let hoehe = tw(15.0, 26.0);
         ui.allocate_ui_with_layout(
-            egui::vec2(w, 15.0),
+            egui::vec2(w, hoehe),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(w);
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.allocate_ui_with_layout(
-                    egui::vec2(Self::KV_LABEL_W, 15.0),
+                    egui::vec2(Self::kv_label_w(), hoehe),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.set_min_width(Self::KV_LABEL_W);
-                        ui.label(RichText::new(k).color(muted()).size(10.0));
+                        ui.set_min_width(Self::kv_label_w());
+                        ui.label(RichText::new(k).color(muted()).size(tw(10.0, 13.0)));
                     },
                 );
-                ui.label(RichText::new(v).size(11.0).strong())
+                ui.label(RichText::new(v).size(tw(11.0, 17.0)).strong())
             },
         )
         .inner
@@ -2261,7 +2428,7 @@ impl App {
                             // Etwas groesser als das Zeichen, damit es
                             // sich ohne Zielen treffen laesst.
                             let r = ui.add_sized(
-                                [24.0, 24.0],
+                                [tw(24.0, 44.0), tw(24.0, 44.0)],
                                 egui::Button::new(
                                     RichText::new("\u{2715}").size(12.0).color(muted()),
                                 )
@@ -2272,9 +2439,9 @@ impl App {
                                 weg = true;
                             }
                             let st = ui.add_sized(
-                                [24.0, 24.0],
+                                [tw(24.0, 44.0), tw(24.0, 44.0)],
                                 egui::Button::new(
-                                    RichText::new("\u{270e}").size(13.0).color(muted()),
+                                    RichText::new("\u{270e}").size(tw(13.0, 19.0)).color(muted()),
                                 )
                                 .frame(false),
                             );
@@ -3433,11 +3600,17 @@ impl App {
                 ui.add_space(10.0);
                 ui.label(RichText::new("Speicherort").size(12.0));
                 ui.horizontal(|ui| {
+                    // Gekuerzt, nicht vollstaendig: hier stand der
+                    // Heimatordner mit dem Benutzernamen darin, und
+                    // dieses Bild landet in Bildschirmfotos und in der
+                    // Anleitung. Der ganze Pfad steht im Hinweisfeld
+                    // und oeffnet sich mit dem Knopf darunter.
                     ui.label(
-                        RichText::new(runs_dir.display().to_string())
+                        RichText::new(export::pfad_kurz(&runs_dir))
                             .color(muted())
                             .size(11.0),
-                    );
+                    )
+                    .on_hover_text(runs_dir.display().to_string());
                 });
                 ui.horizontal(|ui| {
                     let open = ui.button("Ordner öffnen").clicked();
@@ -3472,6 +3645,7 @@ impl App {
         let mut acc = self.cfg.accent;
         let mut scale = self.cfg.font_scale;
         let mut rounded = self.cfg.rounded;
+        let mut beruehrung = self.cfg.touch;
 
         Self::section(ui, "Aussehen", "Gilt sofort und bleibt gespeichert.", |ui| {
             ui.horizontal(|ui| {
@@ -3512,7 +3686,7 @@ impl App {
 
             ui.add_space(8.0);
             ui.add(
-                egui::Slider::new(&mut scale, 0.8..=1.6)
+                egui::Slider::new(&mut scale, 0.8..=2.0)
                     .fixed_decimals(2)
                     .text("Oberflächengröße"),
             )
@@ -3522,6 +3696,35 @@ impl App {
             );
 
             ui.checkbox(&mut rounded, "Abgerundete Ecken");
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.checkbox(&mut beruehrung, "Touch-Modus");
+            ui.label(
+                RichText::new(
+                    "Für einen Bildschirm, der mit dem Finger bedient wird. Größere \
+                     Schaltflächen und Zahlen, breitere Bildlaufleisten, je Schacht eine \
+                     Zeile weniger. Erklärungen erscheinen dann beim Antippen statt beim \
+                     Zeigen mit der Maus -- auf einem Berührungsbildschirm gibt es kein \
+                     Schweben, und alles, was nur im Hinweisfeld steht, wäre dort nicht \
+                     erreichbar.",
+                )
+                .color(muted())
+                .size(11.0),
+            );
+            if beruehrung && scale < 1.15 {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Tipp: Mit der Oberflächengröße oben lässt sich zusätzlich alles \
+                         vergrößern. 1,20 bis 1,40 ist an einem Kassenbildschirm meist \
+                         angenehm.",
+                    )
+                    .color(accent())
+                    .size(11.0),
+                );
+            }
         });
 
         if light != self.cfg.light_theme {
@@ -3535,6 +3738,15 @@ impl App {
         }
         if rounded != self.cfg.rounded {
             self.cfg.rounded = rounded;
+        }
+        if beruehrung != self.cfg.touch {
+            self.cfg.touch = beruehrung;
+            // Beim ersten Einschalten einmal anheben. Danach gehoert
+            // die Groesse dem Benutzer; sie wird nicht wieder
+            // angefasst.
+            if beruehrung && self.cfg.font_scale < 1.2 {
+                self.cfg.font_scale = 1.2;
+            }
         }
     }
 
@@ -3732,6 +3944,20 @@ mod achsen_tests {
     fn unlesbare_tage_bleiben_stehen() {
         assert_eq!(App::tag_text("kein-datum"), "kein-datum");
         assert_eq!(App::tag_text(""), "");
+    }
+
+    /// `tw` haengt am globalen Schalter. Der Test setzt ihn und raeumt
+    /// ihn wieder weg; sonst faerbte er auf andere Tests ab.
+    #[test]
+    fn tw_waehlt_nach_dem_schalter() {
+        let vorher = TOUCH.load(Ordering::Relaxed);
+        TOUCH.store(false, Ordering::Relaxed);
+        assert_eq!(tw(11.0, 17.0), 11.0);
+        assert_eq!(App::kv_label_w(), App::KV_LABEL_W);
+        TOUCH.store(true, Ordering::Relaxed);
+        assert_eq!(tw(11.0, 17.0), 17.0);
+        assert_eq!(App::kv_label_w(), App::KV_LABEL_W_TOUCH);
+        TOUCH.store(vorher, Ordering::Relaxed);
     }
 
     #[test]

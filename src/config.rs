@@ -100,6 +100,15 @@ pub struct Config {
     pub font_scale: f32,
     /// Abgerundete Ecken und weiche Uebergaenge.
     pub rounded: bool,
+    /// Bedienung mit dem Finger statt mit der Maus.
+    ///
+    /// Gedacht fuer einen Kassenrechner oder ein anderes Geraet mit
+    /// Beruehrungsbildschirm: groessere Trefferflaechen, weniger und
+    /// groessere Zahlen je Schacht, breitere Bildlaufleisten. Vor allem
+    /// aber kommen die Erklaerungen ohne Mauszeiger aus -- auf einem
+    /// Beruehrungsbildschirm gibt es kein Schweben, und alles, was nur
+    /// im Hinweisfeld steht, waere dort unerreichbar.
+    pub touch: bool,
 
     // -- Oberflaeche --
     pub show_voltage: bool,
@@ -140,6 +149,7 @@ impl Default for Config {
             light_theme: false,
             accent: Accent::Blau,
             font_scale: 1.0,
+            touch: false,
             rounded: true,
             show_voltage: true,
             show_current: false,
@@ -177,7 +187,7 @@ impl Config {
     pub fn repair(&mut self) {
         self.sweep_ms = self.sweep_ms.clamp(50, 5000);
         self.cutoff_v = self.cutoff_v.clamp(0.1, 4.5);
-        self.font_scale = self.font_scale.clamp(0.8, 1.6);
+        self.font_scale = self.font_scale.clamp(0.8, 2.0);
         self.auto_stop_min = self.auto_stop_min.min(600);
 
         self.cutoffs.retain(|c| (0.1..=4.5).contains(c));
@@ -232,6 +242,29 @@ mod tests {
         assert!(c.cutoffs.windows(2).all(|w| w[0] > w[1]), "absteigend");
     }
 
+    /// Eine Einstellungsdatei aus einer aelteren Fassung kennt den
+    /// Touch-Modus nicht. Sie muss trotzdem laden.
+    #[test]
+    fn eine_alte_datei_laedt_ohne_touch_eintrag() {
+        let alt = r#"{"sweep_ms":200,"cutoff_v":0.9,"light_theme":false}"#;
+        let c: Config = serde_json::from_str(alt).expect("alte Datei muss laden");
+        assert!(!c.touch, "ohne Eintrag bleibt der Touch-Modus aus");
+        assert_eq!(c.sweep_ms, 200, "was dasteht, wird gelesen");
+        // Und was fehlt, kommt aus den Vorgaben.
+        assert_eq!(c.labels.len(), MAX_SLOTS);
+    }
+
+    #[test]
+    fn der_touch_modus_ueberlebt_das_schreiben_und_lesen() {
+        let mut c = Config::default();
+        c.touch = true;
+        c.font_scale = 1.35;
+        let text = serde_json::to_string(&c).unwrap();
+        let zurueck: Config = serde_json::from_str(&text).unwrap();
+        assert!(zurueck.touch);
+        assert!((zurueck.font_scale - 1.35).abs() < 1e-6);
+    }
+
     #[test]
     fn unsinn_in_der_datei_wird_eingefangen() {
         let mut c = Config {
@@ -247,7 +280,7 @@ mod tests {
         assert_eq!(c.sweep_ms, 50, "auf den kleinsten Takt begrenzt");
         assert_eq!(c.cutoff_v, 4.5, "auf den groessten Wert begrenzt");
         assert_eq!(c.cutoffs, vec![1.0, 0.8], "sortiert, ohne Dubletten");
-        assert_eq!(c.font_scale, 1.6);
+        assert_eq!(c.font_scale, 2.0);
         assert_eq!(c.labels.len(), MAX_SLOTS, "aufgefuellt");
         assert_eq!(c.labels[0].chars().count(), 16, "gekuerzt");
     }
