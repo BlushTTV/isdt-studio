@@ -42,12 +42,6 @@ pub enum ProtocolError {
     BadDirection(u8),
     /// Pruefsumme stimmt nicht: (berechnet, im Paket).
     ChecksumMismatch(u8, u8),
-    /// Die Nutzdaten waren kuerzer als angekuendigt.
-    /// Tritt derzeit nicht auf: der Zusammenbau wartet auf weitere
-    /// Rahmen, statt unvollstaendige Nutzdaten zu melden. Die
-    /// Variante bleibt, damit ein kuenftiger Zeitablauf sie melden kann.
-    #[allow(dead_code)]
-    Truncated { expected: usize, got: usize },
 }
 
 impl std::fmt::Display for ProtocolError {
@@ -62,9 +56,6 @@ impl std::fmt::Display for ProtocolError {
                 f,
                 "Pruefsumme falsch: berechnet 0x{calc:02X}, im Paket 0x{pkt:02X}"
             ),
-            Self::Truncated { expected, got } => {
-                write!(f, "Nutzdaten unvollstaendig: {got} von {expected} Byte")
-            }
         }
     }
 }
