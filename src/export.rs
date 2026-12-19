@@ -540,15 +540,37 @@ pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
     {
         anyhow::bail!("{run_id} ist keine gueltige Laufkennung");
     }
-    let ziel = base.join(run_id);
-    let (basis_echt, ziel_echt) = (base.canonicalize()?, ziel.canonicalize()?);
-    if !ziel_echt.starts_with(&basis_echt) || ziel_echt == basis_echt {
-        anyhow::bail!("{run_id} liegt nicht im Datenordner");
+    // Der Datenordner wird einmal aufgeloest, und die oben geprüfte
+    // Kennung wird daran gehaengt.
+    //
+    // Frueher standen hier zwei getrennte canonicalize-Aufrufe, deren
+    // Ergebnisse verglichen wurden. Das sieht sicherer aus, ist aber
+    // zerbrechlich: wo Pfade umgeleitet werden -- Ordnerumleitung,
+    // Verbindungspunkt, Netzlaufwerk, virtualisiertes AppData -- loesen
+    // Ordner und Unterordner verschieden auf, und dann scheitert das
+    // Loeschen an der Pruefung statt an einem echten Problem. Genau das
+    // ist vorgekommen: der Datenordner loeste nach AppData\Roaming auf,
+    // der Lauf darin nach einem umgeleiteten Zwischenspeicher.
+    //
+    // Sicher ist es trotzdem: die Kennung hat keinen Trenner, kein ".."
+    // und genau einen Bestandteil, liegt also zwingend direkt im
+    // Datenordner.
+    let basis = base
+        .canonicalize()
+        .with_context(|| format!("{} ist nicht erreichbar", pfad_kurz(base)))?;
+    let ziel = basis.join(run_id);
+    // Was den Weg aus dem Ordner herausfuehren koennte, ist eine
+    // Verknuepfung. Die wird nicht verfolgt und nicht geloescht.
+    let art = fs::symlink_metadata(&ziel)
+        .with_context(|| format!("{run_id} ist nicht im Datenordner"))?
+        .file_type();
+    if art.is_symlink() {
+        anyhow::bail!("{run_id} ist eine Verknuepfung und wird nicht geloescht");
     }
-    if !ziel_echt.is_dir() {
+    if !art.is_dir() {
         anyhow::bail!("{run_id} ist kein Ordner");
     }
-    fs::remove_dir_all(&ziel_echt)
+    fs::remove_dir_all(&ziel)
         .with_context(|| format!("{} liess sich nicht loeschen", pfad_kurz(&ziel)))?;
     Ok(())
 }
@@ -669,6 +691,68 @@ mod loeschen_tests {
         assert!(!basis.join("2026-12-19_12-00-00").exists());
         assert!(basis.join("2026-12-19_13-00-00").exists(), "der andere Lauf bleibt");
         let _ = fs::remove_dir_all(&basis);
+    }
+
+    /// Legt eine Ordnerverknuepfung an. Windows erlaubt das nur mit
+    /// Entwicklermodus oder erhoehten Rechten; sonst wird der Test
+    /// uebersprungen statt falsch zu melden.
+    fn verknuepfe(ziel: &Path, link: &Path) -> bool {
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(ziel, link).is_ok()
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(ziel, link).is_ok()
+        }
+    }
+
+    /// Der Datenordner darf ueber eine Verknuepfung erreicht werden.
+    ///
+    /// Genau hier lag der Fehler: zwei getrennt aufgeloeste Pfade
+    /// wurden verglichen, und wo etwas umgeleitet ist, gehen die
+    /// auseinander. Dann liess sich ein voellig gewoehnlicher Lauf
+    /// nicht mehr loeschen.
+    #[test]
+    fn der_datenordner_darf_umgeleitet_sein() {
+        let wurzel = tempbasis("umgeleitet");
+        let echt = wurzel.join("echt");
+        fs::create_dir_all(echt.join("laeufe/2026-12-19_12-00-00")).unwrap();
+        fs::write(echt.join("laeufe/2026-12-19_12-00-00/messwerte.csv"), "x").unwrap();
+
+        let link = wurzel.join("zeiger");
+        if !verknuepfe(&echt, &link) {
+            eprintln!("uebersprungen: keine Verknuepfungen erlaubt");
+            return;
+        }
+
+        delete_run(&link.join("laeufe"), "2026-12-19_12-00-00").unwrap();
+        assert!(!echt.join("laeufe/2026-12-19_12-00-00").exists());
+        let _ = fs::remove_dir_all(&wurzel);
+    }
+
+    /// Eine Verknuepfung im Datenordner wird nicht verfolgt.
+    ///
+    /// Sie ist der einzige Weg, mit einer gueltigen Kennung aus dem
+    /// Ordner herauszuzeigen -- `remove_dir_all` darf dem nicht folgen.
+    #[test]
+    fn eine_verknuepfung_wird_nicht_geloescht() {
+        let wurzel = tempbasis("verknuepfung");
+        let basis = wurzel.join("laeufe");
+        let fremd = wurzel.join("fremd");
+        fs::create_dir_all(&basis).unwrap();
+        fs::create_dir_all(&fremd).unwrap();
+        fs::write(fremd.join("wichtig.txt"), "nicht anfassen").unwrap();
+
+        let link = basis.join("2026-12-19_12-00-00");
+        if !verknuepfe(&fremd, &link) {
+            eprintln!("uebersprungen: keine Verknuepfungen erlaubt");
+            return;
+        }
+
+        assert!(delete_run(&basis, "2026-12-19_12-00-00").is_err());
+        assert!(fremd.join("wichtig.txt").exists(), "der fremde Ordner bleibt");
+        let _ = fs::remove_dir_all(&wurzel);
     }
 
     /// Die Kennung kommt zwar aus der eigenen Liste, landet aber in
@@ -1006,3 +1090,4 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 }
+
