@@ -124,7 +124,7 @@ fn track_fill() -> Color32 {
 const CARD_W: f32 = 268.0;
 
 /// Hoehe, die eine Reihe Schachtkarten braucht.
-const CARD_H: f32 = 188.0;
+const CARD_H: f32 = 196.0;
 
 /// Wie weit ein Druck auf die Zoomknoepfe den Ausschnitt aendert.
 const ZOOM_STEP: f32 = 1.3;
@@ -183,6 +183,16 @@ pub struct App {
     plot_reset: bool,
     /// Noch anzuwendender Zoomschritt aus den Knoepfen; 1.0 heisst keiner.
     zoom_pending: f32,
+    /// Hoehe der hoechsten Karte aus dem vorigen Bild.
+    ///
+    /// Geschaetzt wurde sie vorher, und daran scheiterte es: eine Karte
+    /// mit Fortschrittsbalken ist rund 50 Punkte hoeher als eine im
+    /// Leerlauf, eine fertige noch einmal 44. Lag die Schaetzung zu
+    /// niedrig, schnitt der Scrollbereich die unterste Zeile ab. Die
+    /// gezeichnete Karte kennt ihre Hoehe aber genau -- also wird sie
+    /// gemessen und gilt fuers naechste Bild. Das eine Bild Verzug
+    /// sieht niemand.
+    card_h_gemessen: f32,
 
     // Vergleich
     runs: Vec<String>,
@@ -291,6 +301,7 @@ impl App {
             live_x: XAxis::Time,
             follow: true,
             plot_reset: false,
+            card_h_gemessen: CARD_H,
             zoom_pending: 1.0,
             runs,
             selected_runs: Vec::new(),
@@ -764,12 +775,22 @@ impl App {
         // der Graph darin, kaeme das Zoomen nie bei ihm an.
         let cols = ((ui.available_width() / (CARD_W + 14.0)).floor() as usize).max(1);
         let rows = slots.len().div_ceil(cols);
-        let cards_h = (rows as f32 * CARD_H + 22.0).min(ui.available_height() * 0.78);
 
-        egui::Panel::top("slot_cards")
-            .resizable(true)
-            .default_size(cards_h)
-            .size_range(90.0..=2400.0)
+        // Dem Graphen bleibt immer so viel, dass er noch etwas zeigt; was
+        // darueber hinausgeht, bekommen die Karten -- aber nie mehr, als
+        // sie brauchen. Genau so hoch wird die Flaeche gesetzt, nicht nur
+        // vorgeschlagen: `default_size` wirkt allein im ersten Bild, und
+        // da stand noch nicht fest, wie viel Platz es wirklich gibt --
+        // die Flaeche blieb danach auf diesem ersten, zu kleinen Wert
+        // stehen und schnitt die zweite Kartenreihe ab.
+        const PLOT_MIN: f32 = 150.0;
+        let moeglich = (ui.available_height() - PLOT_MIN).max(120.0);
+        let gebraucht = rows as f32 * (self.card_h_gemessen + 8.0) + 18.0;
+        let cards_h = gebraucht.min(moeglich);
+
+        let mut hoechste = 0.0f32;
+        egui::Panel::top("slot_cards_v2")
+            .exact_size(cards_h)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("slots").show(ui, |ui| {
                     egui::Grid::new("slots")
@@ -777,7 +798,8 @@ impl App {
                         .spacing([8.0, 8.0])
                         .show(ui, |ui| {
                             for (i, s) in slots.iter().enumerate() {
-                                self.slot_card(ui, s, &model);
+                                let h = self.slot_card(ui, s, &model);
+                                hoechste = hoechste.max(h);
                                 if (i + 1) % cols == 0 {
                                     ui.end_row();
                                 }
@@ -785,6 +807,9 @@ impl App {
                         });
                 });
             });
+        if hoechste > 0.0 {
+            self.card_h_gemessen = hoechste;
+        }
 
         self.live_plot(ui, &slots);
     }
@@ -875,6 +900,29 @@ impl App {
             });
     }
 
+    /// Beschriftet einen Wert der X-Achse. Bei der Zeit steht der Wert in
+    /// Minuten; daraus wird `h:mm` oder `m:ss`, je nachdem, wie lang der
+    /// Lauf schon ist. Ein nackter Minutenwert wie `187` zwingt sonst zum
+    /// Kopfrechnen.
+    fn x_achse(achse: XAxis, wert: f64) -> String {
+        match achse {
+            XAxis::Time => {
+                // Das Vorzeichen muss mit. Ohne es fielen alle Werte links
+                // der Null auf "0:00" zusammen, und die Achse zeigte
+                // sechsmal dieselbe Beschriftung.
+                let vz = if wert < 0.0 { "-" } else { "" };
+                let s = (wert.abs() * 60.0).round() as u64;
+                if s >= 3600 {
+                    format!("{vz}{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+                } else {
+                    format!("{vz}{}:{:02}", s / 60, s % 60)
+                }
+            }
+            XAxis::Capacity => format!("{wert:.0} mAh"),
+            XAxis::Energy => format!("{wert:.0} mWh"),
+        }
+    }
+
     fn live_plot(&mut self, ui: &mut Ui, slots: &[crate::sampler::SlotState]) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -932,7 +980,71 @@ impl App {
             .allow_boxed_zoom(true)
             .min_size(egui::Vec2::new(120.0, 80.0))
             // Den ganzen verbleibenden Platz nehmen, statt einer festen Hoehe.
-            .height(ui.available_height().max(80.0));
+            .height(ui.available_height().max(80.0))
+            // Die Zeitachse in Stunden und Minuten statt in rohen Minuten:
+            // "1:30" liest sich schneller als "90".
+            .x_axis_formatter(move |m, _| Self::x_achse(live_x, m.value))
+            // Was unter dem Mauszeiger liegt, in Klartext.
+            //
+            // egui_plot nennt nicht nur den Namen der naechsten Kurve,
+            // sondern auch den Index des Punktes darin. Der zeigt in
+            // dieselbe Reihenfolge, aus der die Kurve gebaut wurde --
+            // damit laesst sich der ganze Messpunkt nachschlagen und
+            // nicht nur der eine Wert, ueber dem der Zeiger steht. Also
+            // Spannung, Strom, mAh und mWh zu diesem Augenblick auf
+            // einmal, statt zweier nackter Zahlen.
+            .label_formatter(move |pos| {
+                use egui_plot::HoverPosition;
+                Some(match pos {
+                    HoverPosition::NearDataPoint {
+                        plot_name,
+                        position,
+                        index,
+                    } => {
+                        // Die Namen lauten "<Schacht> · U" bzw. "· I".
+                        let basis = plot_name
+                            .rsplit_once(" · ")
+                            .map_or(*plot_name, |(a, _)| a);
+                        let treffer = slots.iter().find(|s| {
+                            let n = if s.label.is_empty() {
+                                format!("S{}", s.slot + 1)
+                            } else {
+                                s.label.clone()
+                            };
+                            n == basis
+                        });
+                        match treffer.and_then(|s| s.curve.get(*index)) {
+                            Some(p) => format!(
+                                // Ohne Vorzeichen: die Kurve haelt den Betrag
+                                // des Stroms (current_abs_a), nicht den
+                                // vorzeichenbehafteten Wert. Ein "+" haette
+                                // hier beim Entladen das Falsche behauptet,
+                                // waehrend die Karte daneben "-0.108 A"
+                                // anzeigt. Welche Richtung gerade gilt,
+                                // steht ohnehin als Zustand auf der Karte.
+                                "{}\n{}\n{:.3} V · {:.3} A\n{:.1} mAh · {:.1} mWh",
+                                basis,
+                                Self::x_achse(live_x, position.x),
+                                p.u_v,
+                                p.i_a,
+                                p.mah,
+                                p.mwh
+                            ),
+                            None => format!(
+                                "{}\n{}\n{:.3}",
+                                basis,
+                                Self::x_achse(live_x, position.x),
+                                position.y
+                            ),
+                        }
+                    }
+                    HoverPosition::Elsewhere { position } => format!(
+                        "{}\n{:.3}",
+                        Self::x_achse(live_x, position.x),
+                        position.y
+                    ),
+                })
+            });
         if std::mem::take(&mut self.plot_reset) {
             plot = plot.reset();
         }
@@ -1063,12 +1175,13 @@ impl App {
         }
     }
 
+    /// Zeichnet eine Schachtkarte und gibt ihre Hoehe zurueck.
     fn slot_card(
         &mut self,
         ui: &mut Ui,
         s: &crate::sampler::SlotState,
         model: &str,
-    ) {
+    ) -> f32 {
         let color = SLOT_COLORS[s.slot as usize % SLOT_COLORS.len()];
         let idx = s.slot as usize;
 
@@ -1247,75 +1360,78 @@ impl App {
                             }
 
                             ui.add_space(6.0);
-                            egui::Grid::new(format!("kv{}", s.slot))
-                                .num_columns(4)
-                                .spacing([6.0, 3.0])
-                                .show(ui, |ui| {
-                                    let cell = |ui: &mut Ui, k: &str, v: String| {
-                                        ui.label(
-                                            RichText::new(k).color(muted()).size(10.0),
-                                        );
-                                        ui.label(RichText::new(v).size(11.0).strong())
-                                    };
-                                    // Das Geraet zaehlt selbst mit, und zwar
-                                    // rund 9 % niedriger. Der Hinweis steht
-                                    // hier, damit niemand erst am Display
-                                    // nachsehen und sich wundern muss.
-                                    cell(ui, "mAh", format!("{:.1}", s.mah))
-                                        .on_hover_text(Self::counter_hint(
-                                            s.mah,
-                                            f64::from(s.dev_capacity_mah),
-                                            "mAh",
-                                        ));
-                                    cell(ui, "mWh", format!("{:.1}", s.mwh))
-                                        .on_hover_text(Self::counter_hint(
-                                            s.mwh,
-                                            f64::from(s.dev_energy_mwh),
-                                            "mWh",
-                                        ));
-                                    ui.end_row();
+                            // Zwei gleich breite Haelften je Zeile. Die
+                            // Breite wird hier einmal ausgerechnet und an
+                            // jede Zelle weitergereicht, damit alle vier
+                            // Spalten der Karte buendig stehen.
+                            let halb = (CARD_W - 24.0 - 8.0) / 2.0;
+                            ui.spacing_mut().item_spacing.y = 4.0;
 
-                                    cell(ui, "Laufzeit", hms(s.runtime_s()));
-                                    cell(
-                                        ui,
-                                        "Start-U",
-                                        if s.u_start_v > 0.0 {
-                                            format!("{:.3} V", s.u_start_v)
-                                        } else {
-                                            "–".into()
-                                        },
-                                    );
-                                    ui.end_row();
-
-                                    cell(ui, "T", format!("{temp} °C"));
-                                    ui.label(RichText::new("Ri").color(muted()).size(10.0));
-                                    ui.label(
-                                        RichText::new(if res > 0 {
-                                            format!("{res} mΩ")
-                                        } else {
-                                            "–".into()
-                                        })
-                                        .size(11.0)
-                                        .strong(),
-                                    )
-                                    .on_hover_text(RESISTANCE_HINT);
-                                    ui.end_row();
-
-                                    cell(
-                                        ui,
-                                        "Zelle",
-                                        if empty {
-                                            // Fuer einen leeren Schacht meldet
-                                            // das Geraet einen Vorgabewert,
-                                            // keine Messung.
-                                            "–".to_string()
-                                        } else {
-                                            format!("{chem} {size}")
-                                        },
-                                    );
-                                    cell(ui, "Punkte", format!("{}", s.curve.len()));
-                                    ui.end_row();
-                                });
+                            // Das Geraet zaehlt selbst mit, und zwar rund
+                            // 9 % niedriger. Der Hinweis steht hier, damit
+                            // niemand erst am Display nachsehen und sich
+                            // wundern muss.
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                Self::kv(ui, halb, "mAh", &format!("{:.1}", s.mah))
+                                    .on_hover_text(Self::counter_hint(
+                                        s.mah,
+                                        f64::from(s.dev_capacity_mah),
+                                        "mAh",
+                                    ));
+                                Self::kv(ui, halb, "mWh", &format!("{:.1}", s.mwh))
+                                    .on_hover_text(Self::counter_hint(
+                                        s.mwh,
+                                        f64::from(s.dev_energy_mwh),
+                                        "mWh",
+                                    ));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                Self::kv(ui, halb, "Laufzeit", &hms(s.runtime_s()));
+                                Self::kv(
+                                    ui,
+                                    halb,
+                                    "Start-U",
+                                    &if s.u_start_v > 0.0 {
+                                        format!("{:.3} V", s.u_start_v)
+                                    } else {
+                                        "–".into()
+                                    },
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                Self::kv(ui, halb, "Temperatur", &format!("{temp} °C"));
+                                Self::kv(
+                                    ui,
+                                    halb,
+                                    "Ri",
+                                    &if res > 0 {
+                                        format!("{res} mΩ")
+                                    } else {
+                                        "–".into()
+                                    },
+                                )
+                                .on_hover_text(RESISTANCE_HINT);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                Self::kv(
+                                    ui,
+                                    halb,
+                                    "Zelle",
+                                    &if empty {
+                                        // Fuer einen leeren Schacht meldet das
+                                        // Geraet einen Vorgabewert, keine
+                                        // Messung.
+                                        "–".to_string()
+                                    } else {
+                                        format!("{chem} {size}")
+                                    },
+                                );
+                                Self::kv(ui, halb, "Punkte", &format!("{}", s.curve.len()));
+                            });
 
                             if s.phase == Phase::Done {
                                 ui.add_space(4.0);
@@ -1353,6 +1469,40 @@ impl App {
             2,
             color,
         );
+        r.height()
+    }
+
+    /// Breite der Bezeichnungsspalte in einer Kartenzeile.
+    const KV_LABEL_W: f32 = 52.0;
+
+    /// Eine Zelle „Bezeichnung  Wert" mit fester Breite.
+    ///
+    /// Vorher stand hier ein `Grid`, das seine Spalten nach dem laengsten
+    /// Eintrag bemisst. Dadurch bekam die linke Haelfte eine andere
+    /// Spaltenbreite als die rechte -- „Laufzeit" ist breiter als „T",
+    /// „Start-U" breiter als „Ri" --, und die Werte begannen in jeder
+    /// Zeile woanders. Hier ist beides fest: jede Zelle gleich breit,
+    /// die Bezeichnung darin auch. Damit stehen alle vier Spalten der
+    /// Karte auf einer Linie, egal wie lang die Texte sind.
+    fn kv(ui: &mut Ui, w: f32, k: &str, v: &str) -> egui::Response {
+        ui.allocate_ui_with_layout(
+            egui::vec2(w, 15.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(w);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(Self::KV_LABEL_W, 15.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(Self::KV_LABEL_W);
+                        ui.label(RichText::new(k).color(muted()).size(10.0));
+                    },
+                );
+                ui.label(RichText::new(v).size(11.0).strong())
+            },
+        )
+        .inner
     }
 
     /// Eine kleine Plakette mit Punkt, etwa „entlädt".
@@ -1845,6 +1995,25 @@ impl App {
                 .legend(Legend::default())
                 .x_axis_label(x_label)
                 .y_axis_label("Spannung (V)")
+                .x_axis_formatter(move |m, _| Self::x_achse(compare_x, m.value))
+                .label_formatter(move |pos| {
+                    use egui_plot::HoverPosition;
+                    Some(match pos {
+                        HoverPosition::NearDataPoint {
+                            plot_name, position, ..
+                        } => format!(
+                            "{}\n{}\n{:.3} V",
+                            plot_name,
+                            Self::x_achse(compare_x, position.x),
+                            position.y
+                        ),
+                        HoverPosition::Elsewhere { position } => format!(
+                            "{}\n{:.3} V",
+                            Self::x_achse(compare_x, position.x),
+                            position.y
+                        ),
+                    })
+                })
                 .allow_zoom(true)
                 // Wie beim Live-Graphen: Mausrad zoomt, es schiebt nicht.
                 .allow_scroll(false)
@@ -2791,5 +2960,36 @@ mod tests {
         assert_eq!(hms(-5.0), "–");
         assert_eq!(hms(90.0), "1:30");
         assert_eq!(hms(3661.0), "1:01:01");
+    }
+}
+
+#[cfg(test)]
+mod achsen_tests {
+    use super::*;
+
+    #[test]
+    fn zeit_wird_als_stunden_und_minuten_geschrieben() {
+        assert_eq!(App::x_achse(XAxis::Time, 0.0), "0:00");
+        assert_eq!(App::x_achse(XAxis::Time, 1.5), "1:30");
+        assert_eq!(App::x_achse(XAxis::Time, 90.0), "1:30:00");
+        assert_eq!(App::x_achse(XAxis::Time, 427.0), "7:07:00");
+    }
+
+    /// Ohne Vorzeichen fielen alle Werte links der Null auf "0:00"
+    /// zusammen; die Achse zeigte dann mehrfach dieselbe Beschriftung.
+    #[test]
+    fn negative_zeiten_behalten_ihr_vorzeichen() {
+        assert_eq!(App::x_achse(XAxis::Time, -0.1), "-0:06");
+        assert_eq!(App::x_achse(XAxis::Time, -0.4), "-0:24");
+        assert_ne!(
+            App::x_achse(XAxis::Time, -0.1),
+            App::x_achse(XAxis::Time, -0.4)
+        );
+    }
+
+    #[test]
+    fn ladung_und_energie_bekommen_ihre_einheit() {
+        assert_eq!(App::x_achse(XAxis::Capacity, 1832.6), "1833 mAh");
+        assert_eq!(App::x_achse(XAxis::Energy, 250.0), "250 mWh");
     }
 }
