@@ -176,6 +176,9 @@ impl RunWriter {
     }
 }
 
+/// Die Fassung dieses Programms, wie sie in Cargo.toml steht.
+pub const STUDIO_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Kopf einer Ergebnisdatei.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunReport {
@@ -184,7 +187,25 @@ pub struct RunReport {
     pub started: String,
     pub device_model: String,
     pub device_name: String,
+    /// Fassung der **Geraete**-Firmware, etwa "2.0.0.3".
+    ///
+    /// Nicht die des Programms -- die steht in `studio_version`. Der
+    /// Name bleibt, weil ihn die bereits geschriebenen Dateien tragen.
     pub app_version: String,
+    /// Fassung von ISDT Studio, die diesen Lauf geschrieben hat.
+    ///
+    /// Seit es mehr als eine Fassung gibt, laesst sich ohne diesen
+    /// Eintrag nicht mehr sagen, mit welchem Stand ein alter Lauf
+    /// aufgenommen wurde -- und damit auch nicht, ob eine Aenderung an
+    /// der Rechnung ihn betrifft.
+    ///
+    /// `serde(default)` ist Pflicht: ohne das waeren alle vor dieser
+    /// Fassung geschriebenen `ergebnisse.json` nicht mehr lesbar und
+    /// alle gespeicherten Laeufe auf einen Schlag "unvollstaendig".
+    /// Dort bleibt das Feld leer, und das ist die ehrliche Antwort --
+    /// es ist nicht bekannt.
+    #[serde(default)]
+    pub studio_version: String,
     pub cutoff_v: f64,
     pub cutoffs: Vec<f64>,
     pub results: Vec<SlotResult>,
@@ -336,6 +357,10 @@ pub struct RunKurz {
     pub schaechte: usize,
     pub mah_gesamt: f64,
     pub notiz: String,
+    /// Mit welcher Fassung von ISDT Studio der Lauf geschrieben wurde.
+    ///
+    /// Leer bei Laeufen aus der Zeit, bevor das mitgeschrieben wurde.
+    pub studio_version: String,
     /// `false`, wenn `ergebnisse.json` fehlt oder unlesbar ist.
     ///
     /// Das passiert, wenn ein Lauf nie zu Ende kam -- etwa weil das
@@ -361,6 +386,7 @@ pub fn run_overview(base: &Path) -> Vec<RunKurz> {
                     schaechte: r.results.len(),
                     mah_gesamt: r.results.iter().map(|x| x.mah).sum(),
                     notiz: r.note.clone(),
+                    studio_version: r.studio_version.clone(),
                     vollstaendig: true,
                     id,
                     tag,
@@ -373,6 +399,7 @@ pub fn run_overview(base: &Path) -> Vec<RunKurz> {
                     schaechte: 0,
                     mah_gesamt: 0.0,
                     notiz: String::new(),
+                    studio_version: String::new(),
                     vollstaendig: false,
                 },
             }
@@ -519,6 +546,7 @@ mod loeschen_tests {
             device_model: "C4EVO".into(),
             device_name: String::new(),
             app_version: "0.1.0".into(),
+            studio_version: STUDIO_VERSION.to_string(),
             cutoff_v: 0.9,
             cutoffs: vec![0.9],
             results: Vec::new(),
@@ -568,6 +596,72 @@ mod loeschen_tests {
         let _ = fs::remove_dir_all(&basis);
     }
 
+    /// Die 22 vor dieser Fassung geschriebenen Laeufe muessen lesbar
+    /// bleiben. Ohne `serde(default)` waeren sie auf einen Schlag alle
+    /// "unvollstaendig" -- und das waere ein stiller Datenverlust in
+    /// der Anzeige, nicht bloss ein fehlendes Feld.
+    #[test]
+    fn ein_alter_bericht_ohne_programmfassung_bleibt_lesbar() {
+        let basis = tempbasis("alterbericht");
+        let dir = basis.join("2026-12-18_11-42-44");
+        fs::create_dir_all(&dir).unwrap();
+        // So sah eine ergebnisse.json vor 0.3.0 aus: kein
+        // studio_version, dafuer app_version mit der Firmware.
+        let alt = r#"{
+          "run_id": "2026-12-18_11-42-44",
+          "note": "",
+          "started": "2026-12-18T11:42:44+01:00",
+          "device_model": "C4EVO",
+          "device_name": "",
+          "app_version": "2.0.0.3",
+          "cutoff_v": 0.9,
+          "cutoffs": [1.0, 0.9, 0.8],
+          "results": []
+        }"#;
+        fs::write(dir.join("ergebnisse.json"), alt).unwrap();
+
+        let r = load_report(&basis, "2026-12-18_11-42-44")
+            .expect("eine Datei aus einer aelteren Fassung muss laden");
+        assert_eq!(r.app_version, "2.0.0.3", "die Firmware steht weiter da");
+        assert_eq!(
+            r.studio_version, "",
+            "unbekannt bleibt leer statt eine Fassung zu erfinden"
+        );
+        assert_eq!(r.cutoffs.len(), 3);
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    /// Ein neu geschriebener Lauf traegt die Fassung aus Cargo.toml.
+    #[test]
+    fn ein_neuer_bericht_traegt_die_programmfassung() {
+        let basis = tempbasis("neuerbericht");
+        let dir = basis.join("2026-12-19_18-00-00");
+        let r = RunReport {
+            run_id: "2026-12-19_18-00-00".into(),
+            note: String::new(),
+            started: String::new(),
+            device_model: "C4EVO".into(),
+            device_name: String::new(),
+            app_version: "2.0.0.3".into(),
+            studio_version: STUDIO_VERSION.to_string(),
+            cutoff_v: 0.9,
+            cutoffs: vec![0.9],
+            results: Vec::new(),
+        };
+        write_report(&dir, &r, false).unwrap();
+        let zurueck = load_report(&basis, "2026-12-19_18-00-00").unwrap();
+        assert_eq!(zurueck.studio_version, STUDIO_VERSION);
+        assert!(
+            !zurueck.studio_version.is_empty(),
+            "die Fassung darf nicht leer sein"
+        );
+        assert_ne!(
+            zurueck.studio_version, zurueck.app_version,
+            "Programm- und Geraetefassung sind zwei verschiedene Dinge"
+        );
+        let _ = fs::remove_dir_all(&basis);
+    }
+
     /// Ein Schacht kann in einem Lauf mehrere Durchgaenge haben. Nach
     /// Schachtnummer zugeordnet bekaemen die alle dasselbe Kuerzel.
     #[test]
@@ -601,6 +695,7 @@ mod loeschen_tests {
             device_model: String::new(),
             device_name: String::new(),
             app_version: String::new(),
+            studio_version: STUDIO_VERSION.to_string(),
             cutoff_v: 0.9,
             cutoffs: vec![0.9],
             // Zweimal Schacht 2, einmal Schacht 3.
@@ -720,6 +815,7 @@ mod tests {
             device_model: "C4EVO".into(),
             device_name: "C4EVO".into(),
             app_version: "2.0.0.3".into(),
+            studio_version: STUDIO_VERSION.to_string(),
             cutoff_v: 0.90,
             cutoffs: vec![0.80],
             results: vec![sample_result()],

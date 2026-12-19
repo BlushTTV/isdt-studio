@@ -829,6 +829,7 @@ fn save_report(state: &Arc<Mutex<AppState>>, writer: &Option<RunWriter>) {
         device_model: st.info.model.clone(),
         device_name: st.info.name.clone(),
         app_version: st.info.app_version.clone(),
+        studio_version: crate::export::STUDIO_VERSION.to_string(),
         cutoff_v: st.cutoff_v,
         cutoffs: st.effective_cutoffs(),
         results: st

@@ -189,6 +189,8 @@ struct Umbenennen {
     /// sonst nicht auseinanderzuhalten.
     labels: Vec<(usize, String, String)>,
     notiz: String,
+    /// Fassung, die den Lauf geschrieben hat; leer, wenn unbekannt.
+    fassung: String,
 }
 
 /// einbricht.
@@ -2174,6 +2176,7 @@ impl App {
                 device_model: st.info.model.clone(),
                 device_name: st.info.name.clone(),
                 app_version: st.info.app_version.clone(),
+                studio_version: export::STUDIO_VERSION.to_string(),
                 cutoff_v: st.cutoff_v,
                 cutoffs: cutoffs.to_vec(),
                 results: results.to_vec(),
@@ -2479,7 +2482,14 @@ impl App {
                 ui.visuals().widgets.hovered.bg_fill.linear_multiply(0.22),
             );
         }
-        treffer.on_hover_text(&r.id);
+        // Woher der Lauf stammt, ohne die Datei zu oeffnen. Ohne
+        // Eintrag stammt er aus der Zeit davor; dann wird nichts
+        // behauptet.
+        treffer.on_hover_text(if r.studio_version.is_empty() {
+            r.id.clone()
+        } else {
+            format!("{}\nISDT Studio {}", r.id, r.studio_version)
+        });
         (klick, weg, umbenennen)
     }
 
@@ -2521,6 +2531,7 @@ impl App {
                         })
                         .collect(),
                     notiz: r.note.clone(),
+                    fassung: r.studio_version.clone(),
                 });
             }
             Err(e) => {
@@ -2546,6 +2557,13 @@ impl App {
             ui.heading("Kürzel nachtragen");
             ui.add_space(2.0);
             ui.label(RichText::new(&run).color(muted()).size(11.0));
+            if !u.fassung.is_empty() {
+                ui.label(
+                    RichText::new(format!("geschrieben mit ISDT Studio {}", u.fassung))
+                        .color(muted())
+                        .size(11.0),
+                );
+            }
             ui.add_space(10.0);
 
             if u.labels.is_empty() {
@@ -2997,6 +3015,9 @@ impl App {
             device_model: String::new(),
             device_name: String::new(),
             app_version: String::new(),
+            // Bleibt leer: dieser Platzhalter steht fuer einen Lauf
+            // ohne Bericht, und von dem ist die Fassung nicht bekannt.
+            studio_version: String::new(),
             cutoff_v: 0.0,
             cutoffs: Vec::new(),
             results: Vec::new(),
