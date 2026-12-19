@@ -26,27 +26,54 @@ on:
         description: "Versionsschild, an das die Dateien gehaengt werden (z. B. v0.1.0)"
         required: true
         type: string
+      plattformen:
+        description: "Welche Fassungen gebaut werden sollen"
+        required: false
+        default: alle
+        type: choice
+        options: [alle, ubuntu, macos, windows]
 
 permissions:
   contents: write
 
 jobs:
+  # Ein kurzer Vorlauf auf dem guenstigsten Laufrechner, damit sich ein
+  # einzelnes Ziel nachbauen laesst, ohne die anderen mitzubezahlen --
+  # ein macOS-Durchlauf zaehlt zehnfach.
+  auswahl:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.waehlen.outputs.matrix }}
+    steps:
+      - id: waehlen
+        shell: bash
+        run: |
+          alle='[
+            {"name":"Linux x86_64","os":"ubuntu-latest",
+             "datei":"isdt-studio-linux-x86_64"},
+            {"name":"macOS universal","os":"macos-latest",
+             "datei":"isdt-studio-macos-universal"},
+            {"name":"Windows x86_64","os":"windows-latest",
+             "datei":"isdt-studio-windows-x86_64.exe"}
+          ]'
+          wahl="${{ inputs.plattformen || 'alle' }}"
+          if [ "$wahl" = "alle" ]; then
+            m=$(echo "$alle" | jq -c .)
+          else
+            m=$(echo "$alle" | jq -c --arg w "$wahl" \
+              '[.[] | select(.os | startswith($w))]')
+          fi
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "Gebaut wird: $m"
+
   bauen:
+    needs: auswahl
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux x86_64
-            os: ubuntu-latest
-            datei: isdt-studio-linux-x86_64
-          - name: macOS universal
-            os: macos-latest
-            datei: isdt-studio-macos-universal
-          - name: Windows x86_64
-            os: windows-latest
-            datei: isdt-studio-windows-x86_64.exe
+        include: ${{ fromJSON(needs.auswahl.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v4
@@ -80,7 +107,23 @@ jobs:
         shell: bash
         run: |
           # Keine Baupfade in der fertigen Datei.
-          export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/src"
+          #
+          # Unter Windows laeuft hier zwar eine Bash, rustc sieht aber
+          # Windows-Pfade: $HOME ist /c/Users/runneradmin, in der Datei
+          # steht C:\Users\runneradmin. Mit $HOME griff die Umschreibung
+          # deshalb nicht, und der Pruefschritt fand 508 Pfade. Dort also
+          # $USERPROFILE, und zur Sicherheit in beiden Schreibweisen.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export RUSTFLAGS="\
+              --remap-path-prefix=${USERPROFILE}=/build \
+              --remap-path-prefix=${USERPROFILE//\\//}=/build \
+              --remap-path-prefix=${GITHUB_WORKSPACE}=/src \
+              --remap-path-prefix=${GITHUB_WORKSPACE//\\//}=/src"
+          else
+            export RUSTFLAGS="\
+              --remap-path-prefix=$HOME=/build \
+              --remap-path-prefix=$GITHUB_WORKSPACE=/src"
+          fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             cargo build --release --target x86_64-apple-darwin
             cargo build --release --target aarch64-apple-darwin
