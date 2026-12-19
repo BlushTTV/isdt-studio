@@ -284,7 +284,7 @@ fn messwert(r: &RohSchacht, u: f64, strom: f64, mah: f64) -> Metrics {
         power_raw: -((u * strom * 1000.0) as i16),
         energy_mwh: 0,
         // Das Geraet zaehlt rund 0,911 mal so viel wie die Integration.
-        capacity_raw: (mah * 0.9114) as i32,
+        capacity_raw: (mah * 0.9103) as i32,
         device_time_s: 0,
     }
 }

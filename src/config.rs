@@ -110,6 +110,17 @@ pub struct Config {
     /// im Hinweisfeld steht, waere dort unerreichbar.
     pub touch: bool,
 
+    /// Zusaetzlich zum eigenen Wert den Zaehler des Geraets anzeigen.
+    ///
+    /// Das Geraet zaehlt selbst mit und kommt dabei auf rund 9 % weniger
+    /// als die Integration der Stroeme, die es selbst meldet. Wer die
+    /// Zahl vom Display wiederfinden will, schaltet das hier ein. Es ist
+    /// keine Umrechnung: angezeigt wird, was das Geraet uebertraegt.
+    ///
+    /// Aus als Vorgabe -- die meisten brauchen nur eine Zahl, und zwei
+    /// nebeneinander laden zur Verwechslung ein.
+    pub show_device_counter: bool,
+
     // -- Oberflaeche --
     pub show_voltage: bool,
     pub show_current: bool,
@@ -150,6 +161,7 @@ impl Default for Config {
             accent: Accent::Blau,
             font_scale: 1.0,
             touch: false,
+            show_device_counter: false,
             rounded: true,
             show_voltage: true,
             show_current: false,

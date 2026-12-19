@@ -1539,7 +1539,7 @@ impl App {
                                 let ent = s.discharging;
                                 Self::mit_hinweis(
                                     &mut neuer_hinweis,
-                                    Self::kv(
+                                    Self::kv_info(
                                         ui,
                                         halb,
                                         "mAh",
@@ -1555,7 +1555,7 @@ impl App {
                                 );
                                 Self::mit_hinweis(
                                     &mut neuer_hinweis,
-                                    Self::kv(
+                                    Self::kv_info(
                                         ui,
                                         halb,
                                         "mWh",
@@ -1570,6 +1570,54 @@ impl App {
                                     ),
                                 );
                             });
+                            // Der Zaehler des Geraets, auf Wunsch. Nicht
+                            // umgerechnet: genau die Zahl, die das Geraet
+                            // uebertraegt und auf seinem Display zeigt.
+                            if self.cfg.show_device_counter {
+                                let ent = s.discharging;
+                                let vz = |w: i64| {
+                                    if ent && w > 0 {
+                                        format!("-{w}")
+                                    } else {
+                                        w.to_string()
+                                    }
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    Self::mit_hinweis(
+                                        &mut neuer_hinweis,
+                                        Self::kv_info(
+                                            ui,
+                                            halb,
+                                            "Gerät mAh",
+                                            &vz(i64::from(s.dev_capacity_mah)),
+                                        ),
+                                        "Zähler des Geräts",
+                                        &Self::counter_hint(
+                                            s.mah,
+                                            f64::from(s.dev_capacity_mah),
+                                            "mAh",
+                                            ent,
+                                        ),
+                                    );
+                                    Self::mit_hinweis(
+                                        &mut neuer_hinweis,
+                                        Self::kv_info(
+                                            ui,
+                                            halb,
+                                            "Gerät mWh",
+                                            &vz(i64::from(s.dev_energy_mwh)),
+                                        ),
+                                        "Zähler des Geräts",
+                                        &Self::counter_hint(
+                                            s.mwh,
+                                            f64::from(s.dev_energy_mwh),
+                                            "mWh",
+                                            ent,
+                                        ),
+                                    );
+                                });
+                            }
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 Self::kv(ui, halb, "Laufzeit", &hms(s.runtime_s()));
@@ -1762,6 +1810,44 @@ impl App {
         tw(Self::KV_LABEL_W, Self::KV_LABEL_W_TOUCH)
     }
 
+    /// Wie [`Self::kv`], aber mit einem (i) hinter dem Wert.
+    ///
+    /// Schlichtes ASCII mit Absicht. ⓘ (U+24D8) fehlt in den
+    /// Schriften, die eframe mitbringt, und wurde als leeres Kaestchen
+    /// gezeichnet; ℹ (U+2139) kommt aus der Emoji-Schrift und wird
+    /// deshalb als blaues Bildchen gezeichnet, das keine Farbangabe
+    /// annimmt -- neben den grauen Beschriftungen sah das aus wie eine
+    /// Statusanzeige. "(i)" nimmt die gedaempfte Farbe an und ist in
+    /// jeder Schrift vorhanden.
+    ///
+    /// Ohne das Zeichen ist nicht zu sehen, dass hinter der Zahl eine
+    /// Erklaerung steckt -- ein Hinweisfeld, das nur beim Zeigen
+    /// erscheint, findet niemand, der nicht zufaellig darueberfaehrt.
+    /// Die Antwort gilt fuer die ganze Zelle, damit im Touch-Modus ein
+    /// Tippen daneben auch zaehlt.
+    fn kv_info(ui: &mut Ui, w: f32, k: &str, v: &str) -> egui::Response {
+        let hoehe = tw(15.0, 26.0);
+        let r = ui.allocate_ui_with_layout(
+            egui::vec2(w, hoehe),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(w);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(Self::kv_label_w(), hoehe),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(Self::kv_label_w());
+                        ui.label(RichText::new(k).color(muted()).size(tw(10.0, 13.0)));
+                    },
+                );
+                ui.label(RichText::new(v).size(tw(11.0, 17.0)).strong());
+                ui.label(RichText::new("(i)").color(muted()).size(tw(9.0, 12.0)));
+            },
+        );
+        r.response.interact(egui::Sense::click())
+    }
+
     fn kv(ui: &mut Ui, w: f32, k: &str, v: &str) -> egui::Response {
         let hoehe = tw(15.0, 26.0);
         ui.allocate_ui_with_layout(
@@ -1866,12 +1952,16 @@ impl App {
              1. Anderer Nullpunkt. Der Zähler des Geräts läuft ab dem Moment, \
              in dem das Gerät den Durchgang begonnen hat, nicht ab dem Start \
              der Aufzeichnung. Fing die Aufzeichnung später an, steht dort mehr.\n\n\
-             2. Fester Faktor. Auch bei gleichem Start zählt das Gerät rund \
-             9 % weniger Kapazität, als die Integration seiner eigenen \
-             gemeldeten Ströme ergibt. Der Faktor ist 0,9114 (±0,016 \
-             Prozentpunkte), bestimmt über vier Läufe von 6,7 bis 1832,6 mAh \
-             — er hängt nicht von der Stromhöhe ab. Das Gerät schneidet dabei \
-             ab, es rundet nicht.\n\n\
+             2. Das Gerät zählt niedriger. Auch bei gleichem Start kommt es \
+             auf rund 9 % weniger Kapazität, als die Integration seiner \
+             eigenen gemeldeten Ströme ergibt. Über vier vergleichbare \
+             Durchgänge lag das Verhältnis bei 0,9102, 0,9102, 0,9103 und \
+             0,9113 — nah beieinander, aber kein einziger fester Faktor: \
+             rechnet man zurück, schließen sich die Werte gegenseitig aus. \
+             Der Unterschied lässt sich also nicht herausrechnen, und \
+             deshalb zeigt diese Anzeige die Zahl, die das Gerät überträgt, \
+             statt einer umgerechneten. Das Gerät schneidet seine Zähler \
+             ausserdem ab, statt zu runden.\n\n\
              3. Bei der Energie kommt hinzu, dass das Gerät offenbar mit der \
              Spannung an der Last rechnet, also abzüglich des Abfalls am \
              Innenwiderstand. Diese Anzeige nimmt die Spannung, die das Gerät \
@@ -1981,6 +2071,22 @@ impl App {
                     ] {
                         ui.label(RichText::new(h).color(muted()).size(11.0).strong());
                     }
+                    // Dieselbe Einstellung wie auf der Karte: zwei
+                    // weitere Spalten mit dem, was das Geraet gezaehlt
+                    // hat.
+                    if self.cfg.show_device_counter {
+                        for h in ["mAh Gerät", "mWh Gerät"] {
+                            ui.label(
+                                RichText::new(h).color(muted()).size(11.0).strong(),
+                            )
+                            .on_hover_text(
+                                "Der Zähler des Geräts, wie er übertragen wird — nicht \
+                                 umgerechnet. Er liegt rund 9 % unter der eigenen \
+                                 Rechnung; die Spalten mAh und mWh links erklären das \
+                                 beim Zeigen.",
+                            );
+                        }
+                    }
                     for c in &cutoffs {
                         ui.label(
                             RichText::new(format!("mAh @{c:.2} V"))
@@ -2032,6 +2138,17 @@ impl App {
                             "–".into()
                         })
                         .on_hover_text(RESISTANCE_HINT);
+                        if self.cfg.show_device_counter {
+                            let vz = |w: i64| {
+                                if r.discharging && w > 0 {
+                                    format!("-{w}")
+                                } else {
+                                    w.to_string()
+                                }
+                            };
+                            ui.label(vz(i64::from(r.dev_capacity_mah)));
+                            ui.label(vz(i64::from(r.dev_energy_mwh)));
+                        }
                         for c in &cutoffs {
                             match r.cutoff(*c) {
                                 Some(cr) => {
@@ -3374,6 +3491,7 @@ impl App {
         let mut sweep = self.cfg.sweep_ms;
         let mut only_change = self.cfg.only_on_change;
         let mut idle = self.cfg.record_idle;
+        let mut dev_counter = self.cfg.show_device_counter;
 
         Self::section(
             ui,
@@ -3424,6 +3542,23 @@ impl App {
                          das Zehntausende Zeilen ohne Aussage. Die Ruhespannung vor dem Lauf \
                          wird davon unabhängig gemerkt.",
                     );
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(6.0);
+                ui.checkbox(&mut dev_counter, "Zähler des Geräts mit anzeigen");
+                ui.label(
+                    RichText::new(
+                        "Zeigt je Schacht eine zusätzliche Zeile mit mAh und mWh, wie das \
+                         Gerät sie selbst zählt — nützlich, wenn die Zahl vom Display \
+                         wiedergefunden werden soll. Das ist keine Umrechnung: angezeigt \
+                         wird, was das Gerät überträgt. Die beiden Zahlen gehen um rund \
+                         9 % auseinander; das (i) an jeder von ihnen erklärt, woher der \
+                         Unterschied kommt.",
+                    )
+                    .color(muted())
+                    .size(11.0),
+                );
             },
         );
 
@@ -3440,6 +3575,8 @@ impl App {
             self.cfg.record_idle = idle;
             self.sampler.send(Command::SetRecordIdle(idle));
         }
+        // Reine Anzeigesache: der Messthread muss davon nichts wissen.
+        self.cfg.show_device_counter = dev_counter;
     }
 
     fn setting_automation(&mut self, ui: &mut Ui) {

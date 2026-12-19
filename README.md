@@ -279,25 +279,39 @@ Intervall ein — die Anzeige `n` bedeutet, dass `eigen · F` zwischen `n` und
 
 | Lauf | Anzeige | Faktor liegt zwischen |
 |---|---|---|
-| Schacht 1, 7:07 h | 1832,6 → 1670 | 0,91127 und 0,91182 |
-| Schacht 4, 2:28 h | 691,1 → 629 | 0,91014 und 0,91159 |
-| Schacht 2, 0:33 h | 50,1 → 45 | 0,89820 und 0,91816 |
-| Schacht 3, 0:04 h | 6,7 → 6 | 0,89552 und 1,04478 |
+| 19.12., Schacht 1, 3:41 h | 2770,5 → 2522 | 0,91031 und 0,91067 |
+| 19.12., Schacht 4, 3:37 h | 2764,1 → 2516 | 0,91024 und 0,91060 |
+| 18.12., Schacht 1, 7:07 h | 1832,6 → 1670 | 0,91127 und 0,91181 |
+| 18.12., Schacht 4, 2:28 h | 691,1 → 629 | 0,91021 und 0,91166 |
+| 18.12., Schacht 2, 0:33 h | 50,1 → 45 | 0,89820 und 0,91816 |
+| 18.12., Schacht 3, 0:04 h | 6,7 → 6 | 0,89552 und 1,04478 |
 
-Alle vier Intervalle überschneiden sich in einem schmalen Streifen:
-
-> **F = 0,9114**, auf ±0,016 Prozentpunkte genau (0,91127 bis 0,91159)
-
-Die Gegenprobe geht für jeden Lauf auf, mit **demselben** Wert:
+Die beiden kurzen Läufe sagen wenig: bei kleinen Zahlen ist das Fenster breit.
+Aussagekräftig sind die vier langen — und die **überschneiden sich nicht**.
+Der Lauf vom 18.12. verlangt mindestens 0,91127, die beiden vom 19.12.
+erlauben höchstens 0,91060. Es gibt also **keinen einzigen Faktor**, der alle
+Läufe trifft:
 
 ```
-floor(1832,6 × 0,9114) = 1670      floor(691,1 × 0,9114) = 629
-floor(  50,1 × 0,9114) =   45      floor(  6,7 × 0,9114) =   6
+F = 0,9114  ->  18.12. passt,  19.12. um +3 daneben
+F = 0,9103  ->  19.12. passt,  18.12. um −2 daneben
 ```
 
-Die scheinbare Streuung von 0,8955 bis 0,9113 war also **ausschließlich das
-Abschneiden**. Dahinter steht eine einzige Konstante, und die vier Läufe über
-drei Größenordnungen hinweg bestimmen sie auf vier Stellen.
+> Das Gerät zählt verlässlich rund **8,9 bis 9,0 %** niedriger — über sechs
+> Durchgänge von 6,7 bis 2770,5 mAh, bei Strömen von 0,12 bis 0,76 A. Aber es
+> ist **keine Konstante auf vier Stellen**: zwischen den Läufen schwankt das
+> Verhältnis um etwa 0,1 %.
+
+Eine frühere Fassung dieser Anleitung nannte hier **F = 0,9114** als exakte
+Konstante. Das war verfrüht: es passte zu den damaligen vier Läufen, deren
+Abschneidefenster noch breit genug waren. Zwei Entladungen über 2770 mAh
+engen das Fenster auf 0,036 % ein — und widerlegen die Zahl.
+
+Praktische Folge: **der Unterschied lässt sich nicht herausrechnen.** Wer die
+Zahl vom Display braucht, schaltet in den Einstellungen unter *Messung* den
+Zähler des Geräts zu; angezeigt wird dann der übertragene Wert, keine
+Umrechnung. Zwei gleichzeitig entladene Schächte wichen dabei nur um 63 ppm
+voneinander ab — innerhalb eines Laufs ist das Verhältnis also sehr stabil.
 
 Es ist ein **Faktor, kein Versatz**. Das ließ sich trennen, weil das Gerät
 gegen Ende den Strom zurücknimmt: fällt er von 193 auf 122 mA, bleibt das
@@ -816,25 +830,37 @@ figures, the narrower the interval:
 
 | Run | reading | factor lies between |
 |---|---|---|
-| Slot 1, 7:07 h | 1832.6 → 1670 | 0.91127 and 0.91182 |
-| Slot 4, 2:28 h | 691.1 → 629 | 0.91014 and 0.91159 |
-| Slot 2, 0:33 h | 50.1 → 45 | 0.89820 and 0.91816 |
-| Slot 3, 0:04 h | 6.7 → 6 | 0.89552 and 1.04478 |
+| 19 Dec, slot 1, 3:41 h | 2770.5 → 2522 | 0.91031 and 0.91067 |
+| 19 Dec, slot 4, 3:37 h | 2764.1 → 2516 | 0.91024 and 0.91060 |
+| 18 Dec, slot 1, 7:07 h | 1832.6 → 1670 | 0.91127 and 0.91181 |
+| 18 Dec, slot 4, 2:28 h | 691.1 → 629 | 0.91021 and 0.91166 |
+| 18 Dec, slot 2, 0:33 h | 50.1 → 45 | 0.89820 and 0.91816 |
+| 18 Dec, slot 3, 0:04 h | 6.7 → 6 | 0.89552 and 1.04478 |
 
-All four intervals overlap in one narrow strip:
-
-> **F = 0.9114**, to within ±0.016 percentage points (0.91127 to 0.91159)
-
-The check works out for every run, with the **same** value:
+The two short runs say little: with small figures the window is wide. The four
+long ones carry the weight — and they **do not overlap**. The 18 December run
+demands at least 0.91127, the two from 19 December allow at most 0.91060.
+There is therefore **no single factor** that fits every run:
 
 ```
-floor(1832.6 × 0.9114) = 1670      floor(691.1 × 0.9114) = 629
-floor(  50.1 × 0.9114) =   45      floor(  6.7 × 0.9114) =   6
+F = 0.9114  ->  18 Dec fits,  19 Dec off by +3
+F = 0.9103  ->  19 Dec fits,  18 Dec off by −2
 ```
 
-So the apparent spread from 0.8955 to 0.9113 was **nothing but the
-truncation**. Behind it stands a single constant, and four runs spanning three
-orders of magnitude determine it to four digits.
+> The device reliably counts about **8.9 to 9.0 %** lower — across six runs
+> from 6.7 to 2770.5 mAh, at currents from 0.12 to 0.76 A. But it is **not a
+> constant to four digits**: between runs the ratio varies by some 0.1 %.
+
+An earlier version of this README gave **F = 0.9114** here as an exact
+constant. That was premature: it fitted the four runs available then, whose
+truncation windows were still wide enough. Two discharges above 2770 mAh
+narrow the window to 0.036 % — and refute the figure.
+
+The practical consequence: **the difference cannot be computed away.** If you
+need the figure from the display, switch on the device counter under
+*Messung* in the settings; what you then see is the transmitted value, not a
+conversion. Two slots discharged at the same time differed by only 63 ppm, so
+within a single run the ratio is very stable.
 
 It is a **factor, not an offset**. That could be separated because the device
 reduces the current towards the end: as it falls from 193 to 122 mA, the ratio
