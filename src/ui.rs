@@ -1011,10 +1011,11 @@ impl App {
                             #[cfg(not(target_arch = "wasm32"))]
                             Self::pill(ui, "zeichnet nicht auf", warn_color());
                             ui.label(
+                                // Kurz halten: die Zeile teilt sich den
+                                // Platz mit den Zaehlern rechts und lief
+                                // bei schmalem Fenster in sie hinein.
                                 RichText::new(if cfg!(target_arch = "wasm32") {
-                                    "Aufgezeichneter Lauf vom 18.12.2026, im Zeitraffer \
-                                     abgespielt. Kein Gerät angeschlossen — ein Browser \
-                                     kommt an USB nicht heran."
+                                    "Aufgezeichneter Lauf im Zeitraffer, kein Gerät."
                                 } else if auto_start {
                                     "Startet von selbst, sobald ein Schacht Strom zieht."
                                 } else {
