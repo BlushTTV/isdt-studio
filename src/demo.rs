@@ -101,7 +101,6 @@ struct RohSchacht {
     groesse: String,
     widerstand_mohm: Option<f64>,
     temperatur_c: Option<f64>,
-    dev_kapazitaet_mah: Option<f64>,
 }
 
 struct Schacht {
@@ -248,7 +247,10 @@ impl Sampler {
                 }
                 slot.phase = Phase::Running;
                 slot.discharging = true;
-                slot.latest = Some(messwert(&s.roh, u, strom, mah, mwh));
+                let m = messwert(&s.roh, u, strom, mah, mwh);
+                slot.dev_capacity_mah = m.capacity_raw;
+                slot.dev_energy_mwh = m.energy_mwh;
+                slot.latest = Some(m);
                 s.gesetzt += 1;
             }
 
@@ -311,8 +313,10 @@ fn ergebnis(r: &RohSchacht, slot: &SlotState, letzter: [f64; 5]) -> SlotResult {
         finish_reason: "Gerät beendete den Durchgang (Modus 7: entladen fertig)".into(),
         chemistry: r.chemie.clone(),
         size: r.groesse.clone(),
-        dev_capacity_mah: r.dev_kapazitaet_mah.unwrap_or(0.0) as i32,
-        dev_energy_mwh: 0,
+        // Aus dem Schacht, nicht aus den eingebetteten Daten: so
+        // stehen auf der Karte und im Ergebnis dieselben Zahlen.
+        dev_capacity_mah: slot.dev_capacity_mah,
+        dev_energy_mwh: slot.dev_energy_mwh,
         resistance_mohm: r.widerstand_mohm.unwrap_or(0.0) as u16,
         cutoffs: crate::analysis::evaluate_all(&slot.samples, &[1.00, 0.90, 0.80]),
     }
@@ -327,7 +331,6 @@ impl Default for RohSchacht {
             groesse: String::new(),
             widerstand_mohm: None,
             temperatur_c: None,
-            dev_kapazitaet_mah: None,
         }
     }
 }
