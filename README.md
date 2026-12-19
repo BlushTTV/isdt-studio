@@ -151,6 +151,12 @@ Je Lauf ein Ordner mit drei Dateien:
 * **`ergebnisse.csv`** — Endergebnisse je Schacht, inklusive der Schwellen
 * **`ergebnisse.json`** — dasselbe strukturiert, mit den Begründungstexten
 
+In `ergebnisse.json` steht neben der Firmware des Ladegeräts (`app_version`)
+auch die Fassung des Programms, die den Lauf geschrieben hat
+(`studio_version`). Damit lässt sich später nachsehen, mit welchem Stand eine
+Messung aufgenommen wurde — und ob eine Änderung an der Rechnung sie betrifft.
+Bei Läufen aus der Zeit davor bleibt das Feld leer.
+
 Trennzeichen ist `;`, das Dezimaltrennzeichen normalerweise `.`. In den
 Einstellungen lässt sich auf `,` umstellen, damit deutsches Excel die Spalten
 als Zahlen liest statt als Text; Zeitstempel bleiben davon unberührt.
@@ -665,6 +671,11 @@ One folder per run, holding three files:
 * **`messwerte.csv`** — every recorded sample
 * **`ergebnisse.csv`** — final results per slot, thresholds included
 * **`ergebnisse.json`** — the same, structured, with the explanatory texts
+
+Besides the charger's firmware (`app_version`), `ergebnisse.json` also records
+the version of the program that wrote the run (`studio_version`), so you can
+later tell which build a measurement came from — and whether a change to the
+calculation affects it. For runs from before this, the field stays empty.
 
 The separator is `;` and the decimal separator normally `.`. The settings can
 switch it to `,` so that German Excel reads the columns as numbers instead of
