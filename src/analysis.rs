@@ -117,6 +117,19 @@ fn tail_slope(samples: &[Sample], cum_mah: &[f64]) -> Option<f64> {
     if slope >= -1e-9 {
         return None;
     }
+
+    // Die Steigung taugt nur, wenn im Fenster ueberhaupt ein Abfall
+    // liegt. Das Geraet loest 1 mV auf; endet der Lauf mitten im
+    // Plateau, besteht das Fenster fast nur aus Quantisierungsrauschen,
+    // und aus einer zufaellig flachen Gerade wird eine Hochrechnung
+    // ueber Tausende mAh.
+    const MIN_SPANNE_V: f64 = 0.005;
+    let hoch = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let tief = ys.iter().cloned().fold(f64::INFINITY, f64::min);
+    if hoch - tief < MIN_SPANNE_V {
+        return None;
+    }
+
     Some(slope)
 }
 
@@ -176,6 +189,18 @@ pub fn evaluate(samples: &[Sample], cutoff_v: f64) -> Option<CutoffResult> {
     // Schwelle liegt unterhalb des Messbereichs -> hochrechnen.
     let slope = tail_slope(&pts, &cum_mah)?;
     let extra_mah = (last.u_v - cutoff_v) / slope.abs();
+
+    // Eine Hochrechnung, die das Gemessene um ein Vielfaches
+    // uebersteigt, ist keine Schaetzung mehr. An einem echten Lauf
+    // dieses Projekts, nach 14 Messpunkten im Plateau von Hand
+    // beendet, kamen aus 56 gemessenen mAh 1205 heraus -- und die
+    // Zahl wandert als "geschaetzt" in Tabelle, CSV und Mittelwert.
+    // Lieber keine Angabe als eine, die um das Zwanzigfache daneben
+    // liegt: eine fehlende Spalte sieht man, eine falsche nicht.
+    const MAX_ANTEIL: f64 = 0.25;
+    if extra_mah > mah * MAX_ANTEIL {
+        return None;
+    }
     let u_avg = (last.u_v + cutoff_v) / 2.0;
     let extra_mwh = extra_mah * u_avg;
     let extra_s = if last.i_a > 0.0 {
@@ -302,6 +327,31 @@ mod tests {
         let r = evaluate(&ramp(1.5, 0.90, 1200.0), 1.00).unwrap();
         assert!((r.mah - 1000.0).abs() < 5.0, "mAh war {}", r.mah);
         assert!(!r.extrapolated, "1,00 V liegt in der Kurve");
+    }
+
+    #[test]
+    fn ein_abbruch_im_plateau_wird_nicht_hochgerechnet() {
+        // Von Hand beendet, kurz nachdem die Entladung begann: 100 mAh
+        // gemessen, die Spannung steht noch fast auf dem Plateau. Aus
+        // dieser Lage kam frueher das Zwanzigfache des Gemessenen
+        // heraus, sauber als "geschätzt" beschriftet und trotzdem in
+        // CSV, Mittelwert und Streuung.
+        let proben = ramp(1.2005, 1.1995, 100.0);
+        let r = evaluate(&proben, 0.90);
+        assert!(
+            r.is_none(),
+            "aus 100 gemessenen mAh wurden {:?} mAh",
+            r.map(|x| x.mah)
+        );
+    }
+
+    #[test]
+    fn eine_massvolle_hochrechnung_bleibt_erlaubt() {
+        // Gegenprobe: die Grenze darf den sinnvollen Fall nicht
+        // mitnehmen. Hier fehlen nur 0,1 V unter einer klar fallenden
+        // Kurve.
+        let r = evaluate(&ramp(1.5, 0.90, 1200.0), 0.80).expect("sollte gehen");
+        assert!(r.extrapolated);
     }
 
     #[test]

@@ -2350,7 +2350,10 @@ impl App {
             }
         };
         self.status = match export::write_report(&dir, &report, self.cfg.decimal_comma) {
-            Ok(()) => Some(format!("Ergebnisse nach {} geschrieben", dir.display())),
+            Ok(()) => Some(format!(
+                "Ergebnisse nach {} geschrieben",
+                export::pfad_kurz(&dir)
+            )),
             Err(e) => Some(format!("Speichern schlug fehl: {e}")),
         };
     }
@@ -2481,10 +2484,20 @@ impl App {
             });
 
         if let Some(id) = loeschen {
-            self.delete_candidates = vec![id];
+            self.delete_candidates = self.ohne_aktiven(vec![id]);
         }
         if let Some(id) = umbenennen_von {
-            self.umbenennen_oeffnen(&id);
+            // Denselben Bericht schreibt waehrend eines Laufs auch der
+            // Messthread nach jedem fertigen Schacht -- er wuerde das
+            // eben Eingetippte wortlos ueberschreiben.
+            if self.aktiver_lauf().as_deref() == Some(id.as_str()) {
+                self.status = Some(format!(
+                    "{id} wird gerade aufgezeichnet. Das Kürzel lässt sich oben \
+                     am Schacht eintragen, nicht hier."
+                ));
+            } else {
+                self.umbenennen_oeffnen(&id);
+            }
         }
 
         ui.separator();
@@ -2513,7 +2526,8 @@ impl App {
             {
                 // Dieselbe Rueckfrage wie beim einzelnen Lauf, nur mit
                 // mehreren Kennungen darin.
-                self.delete_candidates = self.selected_runs.clone();
+                let auswahl = self.selected_runs.clone();
+                self.delete_candidates = self.ohne_aktiven(auswahl);
             }
             if ui
                 .button(RichText::new("Ordner").size(11.0))
@@ -2935,6 +2949,41 @@ impl App {
     }
 
     /// Die Rueckfrage vor dem Loeschen.
+    /// Nimmt den gerade laufenden Lauf aus einer Loeschauswahl heraus
+    /// und sagt, dass und warum.
+    fn ohne_aktiven(&mut self, ids: Vec<String>) -> Vec<String> {
+        let Some(aktiv) = self.aktiver_lauf() else {
+            return ids;
+        };
+        if !ids.contains(&aktiv) {
+            return ids;
+        }
+        let rest: Vec<String> = ids.into_iter().filter(|x| x != &aktiv).collect();
+        self.status = Some(format!(
+            "{aktiv} wird gerade aufgezeichnet und bleibt stehen. Erst die \
+             Aufzeichnung beenden."
+        ));
+        rest
+    }
+
+    /// Die Kennung des Laufs, der gerade aufgezeichnet wird.
+    ///
+    /// Sein Ordner ist in Benutzung: unter Windows haengt die offene
+    /// messwerte.csv, und remove_dir_all laesst einen halb geleerten
+    /// Ordner zurueck; unter Linux und macOS geht das Loeschen durch
+    /// und der Schreiber fuellt stundenlang eine Datei, die es nicht
+    /// mehr gibt. Beides endet ohne Messdaten.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn aktiver_lauf(&self) -> Option<String> {
+        let st = self.sampler.state.lock().unwrap();
+        st.run.as_ref().map(|r| r.id.clone())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn aktiver_lauf(&self) -> Option<String> {
+        None
+    }
+
     fn loesch_rueckfrage(&mut self, ui: &mut Ui) {
         if self.delete_candidates.is_empty() {
             return;
@@ -3875,7 +3924,7 @@ impl App {
                             .color(muted())
                             .size(11.0),
                     )
-                    .on_hover_text(runs_dir.display().to_string());
+                    .on_hover_text(export::pfad_kurz(&runs_dir));
                 });
                 ui.horizontal(|ui| {
                     let open = ui.button("Ordner öffnen").clicked();

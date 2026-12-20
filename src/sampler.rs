@@ -68,6 +68,18 @@ pub const MAX_SWEEP: Duration = Duration::from_millis(5000);
 /// nichts integriert, der Messwert bleibt davon also unberuehrt.
 const FINISH_AFTER: Duration = Duration::from_secs(4);
 
+/// Was die Laufzeit des Geraets seit dem letzten Messpunkt aussagt.
+enum Geraetezeit {
+    /// Sie ist um so viele Sekunden gewachsen.
+    Gewachsen(f64),
+    /// Sie ist zurueckgesprungen. Das Geraet hat neu angefangen --
+    /// Neustart, Stromverlust, neuer Durchgang -- und laeuft seit so
+    /// vielen Sekunden. Mehr kann seither nicht geflossen sein.
+    Neustart(f64),
+    /// Das Geraet meldet keine Laufzeit. Dann bleibt nur die Uhr.
+    Unbekannt,
+}
+
 /// Ab welcher Zeitluecke zwischen zwei Messpunkten gegengeprueft wird,
 /// ob das Geraet ueberhaupt lief.
 ///
@@ -136,6 +148,9 @@ pub struct SlotState {
     /// Nur dann groesser 0, wenn die Uhr eine Luecke zeigt, die
     /// Laufzeit des Geraets aber nicht -- das Geraet stand also still.
     pub skipped_s: f64,
+    /// Wie viele Sekunden nach der Laufzeit des Geraets ergaenzt
+    /// wurden, weil die Uhr des Rechners sie nicht zeigte.
+    pub caught_up_s: f64,
     /// Ob der laufende Durchgang eine Entladung ist.
     pub discharging: bool,
 
@@ -167,6 +182,7 @@ impl SlotState {
             updates: 0,
             last_dev_time_s: None,
             skipped_s: 0.0,
+            caught_up_s: 0.0,
             discharging: false,
             t0: None,
             inactive_since: None,
@@ -203,6 +219,11 @@ impl SlotState {
         self.u_start_load_v = m.voltage_v;
         self.dev_capacity_mah = 0;
         self.dev_energy_mwh = 0;
+        // Sonst traegt der naechste Durchgang den Warnhinweis des
+        // vorigen, obwohl in ihm nichts uebersprungen wurde -- und
+        // genau dieser Hinweis soll das Vertrauen in die Zahl tragen.
+        self.skipped_s = 0.0;
+        self.caught_up_s = 0.0;
     }
 
     fn integrate(&mut self, m: &Metrics, now: Instant) {
@@ -225,23 +246,30 @@ impl SlotState {
             // Abfrage haengenblieb und das Geraet weiterentlud.
             //
             // Das Geraet meldet seine eigene Laufzeit mit, und die
-            // unterscheidet beide Faelle: ueber 109 915 Messintervalle
+            // unterscheidet die Faelle: ueber 109 915 Messintervalle
             // eines echten Laufs lief sie ausnahmslos mit der Uhr mit
-            // (groesste Luecke dort 1,2 s). Bei einer echten Luecke
-            // zaehlt deshalb die kleinere der beiden Zeiten.
-            // Beide Zeiten muessen groesser null sein: meldet ein
-            // Geraet gar keine Laufzeit, bleibt es bei der Uhr. Sonst
-            // wuerde dort jede Luecke verworfen, und am Ende stuende
-            // eine zu kleine Zahl, die richtig aussieht.
-            let dt_s = match (self.last_dev_time_s, dt_uhr > GAP_S) {
-                (Some(vorher), true)
-                    if vorher > 0 && m.device_time_s > 0 && m.device_time_s >= vorher =>
-                {
-                    let dt_geraet = f64::from(m.device_time_s - vorher);
-                    let genommen = dt_uhr.min(dt_geraet);
+            // (groesste Luecke dort 1,2 s).
+            let dt_s = match (self.geraetezeit(m), dt_uhr > GAP_S) {
+                // Unsere Uhr zeigt eine Luecke. Lief das Geraet weiter,
+                // zaehlt sie voll; stand es, zaehlt sie nicht. Nach
+                // einem Neustart begrenzt seine junge Laufzeit, wie
+                // viel ueberhaupt geflossen sein kann.
+                (Geraetezeit::Gewachsen(dg) | Geraetezeit::Neustart(dg), true) => {
+                    let genommen = dt_uhr.min(dg);
                     self.skipped_s += dt_uhr - genommen;
                     genommen
                 }
+                // Umgekehrter Fall: unsere Uhr zeigt keine Luecke, das
+                // Geraet ist aber viel weiter. So sieht ein Ruhezustand
+                // unter Linux und macOS aus -- Instant zaehlt die
+                // Schlafzeit dort nicht mit, das Geraet am Dauerstrom
+                // entlaedt aber weiter. Ohne diesen Zweig fehlte echte
+                // Ladung, und zwar lautlos.
+                (Geraetezeit::Gewachsen(dg), false) if dg > dt_uhr + GAP_S => {
+                    self.caught_up_s += dg - dt_uhr;
+                    dg
+                }
+                // Meldet das Geraet keine Laufzeit, bleibt nur die Uhr.
                 _ => dt_uhr,
             };
             let dt_h = dt_s / 3600.0;
@@ -275,14 +303,37 @@ impl SlotState {
     ///
     /// Stillschweigend weniger zu zaehlen waere schlimmer als zu viel:
     /// die Zahl saehe richtig aus. Darum steht es in der Zeile.
+    fn geraetezeit(&self, m: &Metrics) -> Geraetezeit {
+        match self.last_dev_time_s {
+            Some(vorher) if vorher > 0 && m.device_time_s > 0 => {
+                if m.device_time_s >= vorher {
+                    Geraetezeit::Gewachsen(f64::from(m.device_time_s - vorher))
+                } else {
+                    Geraetezeit::Neustart(f64::from(m.device_time_s))
+                }
+            }
+            _ => Geraetezeit::Unbekannt,
+        }
+    }
+
     fn luecken_hinweis(&self) -> String {
-        if self.skipped_s < 1.0 {
+        let mut teile = Vec::new();
+        if self.skipped_s >= 1.0 {
+            teile.push(format!(
+                "{:.0} s Messlücke nicht mitgerechnet, das Gerät lief in der Zeit nicht",
+                self.skipped_s
+            ));
+        }
+        if self.caught_up_s >= 1.0 {
+            teile.push(format!(
+                "{:.0} s nach der Laufzeit des Geräts ergänzt, die Uhr des Rechners stand",
+                self.caught_up_s
+            ));
+        }
+        if teile.is_empty() {
             return String::new();
         }
-        format!(
-            " — Achtung: {:.0} s Messlücke nicht mitgerechnet, das Gerät lief in der Zeit nicht",
-            self.skipped_s
-        )
+        format!(" — Achtung: {}", teile.join("; "))
     }
 
     /// Schliesst den Durchgang ab. Gibt zurueck, ob ein Ergebnis
@@ -350,6 +401,10 @@ pub struct RunInfo {
 
 /// Der gesamte Zustand, den die Oberflaeche liest.
 pub struct AppState {
+    /// Ob schon gemeldet wurde, dass das Schreiben scheitert. Einmal
+    /// reicht: sonst laeuft das Protokoll bei einem abgezogenen Stick
+    /// fuenfmal je Sekunde voll.
+    pub schreibfehler_gemeldet: bool,
     pub connected: bool,
     pub error: Option<String>,
     pub info: DeviceInfo,
@@ -394,6 +449,7 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn new(runs_dir: PathBuf) -> Self {
         Self {
+            schreibfehler_gemeldet: false,
             connected: false,
             error: None,
             info: DeviceInfo::default(),
@@ -526,9 +582,13 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
         loop {
             match rx.try_recv() {
                 Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => {
-                    if let Some(mut w) = writer.take() {
-                        let _ = w.flush();
-                    }
+                    // Nur zu leeren reicht nicht: ein Durchgang, der
+                    // noch laeuft, bekommt dann kein finish() und
+                    // damit keine Auswertung. Nach sieben Stunden
+                    // Entladen, am Ende per Fensterkreuz beendet,
+                    // blieben nur die Rohwerte uebrig -- mAh, mWh und
+                    // die Schwellen stehen nirgends sonst.
+                    stop_run(&state, &mut writer, false);
                     return;
                 }
                 Ok(cmd) => handle_command(cmd, &state, &mut charger, &mut writer),
@@ -569,8 +629,27 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
                     st.usb_serial = usb_serial;
                     st.sensors = sensors;
                     if st.channels != channels {
+                        // Die Schaechte NICHT neu anlegen: in ihnen
+                        // stecken die bereits festgehaltenen Ergebnisse
+                        // des laufenden Mitschnitts, und die stehen
+                        // nirgends sonst. Die Erkennung haengt an einem
+                        // einzigen Byte -- eine unplausible Antwort
+                        // beim Wiederverbinden hat frueher gereicht,
+                        // um Stunden Arbeit zu verwerfen.
                         st.channels = channels;
-                        st.slots = (0..channels).map(SlotState::new).collect();
+                        let soll = usize::from(channels);
+                        while st.slots.len() < soll {
+                            let n = st.slots.len() as u8;
+                            st.slots.push(SlotState::new(n));
+                        }
+                        // Kuerzen nur, wenn dabei nichts verlorengeht.
+                        let behalten = st.run.is_some()
+                            || st.slots.iter().skip(soll).any(|s| {
+                                !s.results.is_empty() || s.phase == Phase::Running
+                            });
+                        if st.slots.len() > soll && !behalten {
+                            st.slots.truncate(soll);
+                        }
                     }
                     drop(st);
                     charger = Some(c);
@@ -856,16 +935,44 @@ fn process_readings(
         for msg in messages {
             st.log(msg);
         }
-        st.stats.samples_recorded += rows.len() as u64;
         st.stats.duplicate_polls += duplicates;
         for gap in update_gaps {
             st.stats.device_update_ms = smooth(st.stats.device_update_ms, gap);
         }
     }
 
+    // Erst schreiben, dann zaehlen -- und einen Fehler nicht
+    // verschlucken. Frueher stand der Zaehler vor dem Schreiben und
+    // der Fehler ging in `let _`: auf einem abgezogenen Stick oder
+    // einer vollen Platte meldete die Statuszeile dann munter
+    // Messpunkte, die nirgends lagen. Ein verdeckter Verlust ist
+    // schlimmer als ein lauter.
+    let mut geschrieben = 0u64;
+    let mut schreibfehler: Option<String> = None;
     if let Some(w) = writer.as_mut() {
         for row in &rows {
-            let _ = w.write_row(row);
+            match w.write_row(row) {
+                Ok(()) => geschrieben += 1,
+                Err(e) => {
+                    if schreibfehler.is_none() {
+                        schreibfehler = Some(e.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if geschrieben > 0 || schreibfehler.is_some() {
+        let mut st = state.lock().unwrap();
+        st.stats.samples_recorded += geschrieben;
+        if let Some(e) = schreibfehler {
+            // Nur beim ersten Mal, sonst steht das Protokoll voll.
+            if !st.schreibfehler_gemeldet {
+                st.schreibfehler_gemeldet = true;
+                st.log(format!(
+                    "Achtung: Messwerte liessen sich nicht schreiben — {e}. \
+                     Die Aufzeichnung ist ab hier lückenhaft."
+                ));
+            }
         }
     }
 
@@ -985,6 +1092,7 @@ fn start_run(
             for s in st.slots.iter_mut() {
                 s.reset();
             }
+            st.schreibfehler_gemeldet = false;
             st.run = Some(RunInfo {
                 id: id.clone(),
                 note,
@@ -1078,7 +1186,10 @@ fn handle_command(
             // mitten im Lauf die Datei zu wechseln wuerde die Messung
             // zerreissen.
             let mut st = state.lock().unwrap();
-            st.log(format!("Speicherort: {}", dir.display()));
+            // Das Protokoll laeuft als Einblendung ueber den Schirm
+            // und landet in Bildschirmfotos. Der volle Pfad traegt
+            // den Benutzernamen -- genau dafuer gibt es pfad_kurz.
+            st.log(format!("Speicherort: {}", crate::export::pfad_kurz(&dir)));
             st.runs_dir = dir;
         }
         Command::SetLabel { slot, label } => {
@@ -1428,6 +1539,77 @@ mod tests {
         // Zehn Minuten bei 0,2 A sind 33,3 mAh.
         assert!((s.mah - 33.333).abs() < 0.01, "mAh: {}", s.mah);
         assert_eq!(s.skipped_s, 0.0);
+    }
+
+    #[test]
+    fn ein_geraeteneustart_in_einer_luecke_zaehlt_nicht_voll() {
+        // Das Geraet wurde abgezogen und nach zehn Minuten wieder
+        // angesteckt; seine Laufzeit faengt dann von vorn an. Frueher
+        // fiel das durch die Pruefung "Laufzeit gewachsen?" und die
+        // volle Uhrzeit-Luecke wurde gezaehlt -- 83 mAh bei 0,5 A, die
+        // nie geflossen sind, und ohne jeden Hinweis.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.5, -0.5, 5000), t0);
+        s.integrate(&metrics_t(1.5, -0.5, 5000), t0);
+        // Zurueck, und seit 12 s wieder am Laufen.
+        s.integrate(&metrics_t(1.5, -0.5, 12), t0 + Duration::from_secs(600));
+
+        // Hoechstens die 12 s, die das Geraet seit dem Neustart laeuft.
+        let hoechstens = 0.5 * 1000.0 * 12.0 / 3600.0;
+        assert!(s.mah <= hoechstens + 0.01, "mAh = {}", s.mah);
+        assert!((s.skipped_s - 588.0).abs() < 0.01, "{}", s.skipped_s);
+    }
+
+    #[test]
+    fn eine_stehende_uhr_holt_die_geraetezeit_nach() {
+        // Unter Linux und macOS zaehlt Instant die Schlafzeit des
+        // Rechners nicht mit. Das Geraet am Dauerstrom entlaedt aber
+        // weiter. Ohne Gegenprobe fehlten hier 33 mAh -- der gleiche
+        // Fehler wie die erfundene Luecke, nur andersherum, und darum
+        // genauso still.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.5, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 100), t0);
+        // Die Uhr zeigt 0,2 s, das Geraet ist 600 s weiter.
+        s.integrate(
+            &metrics_t(1.5, -0.2, 700),
+            t0 + Duration::from_millis(200),
+        );
+
+        let erwartet = 0.2 * 1000.0 * 600.0 / 3600.0;
+        assert!((s.mah - erwartet).abs() < 0.1, "mAh = {}", s.mah);
+        assert!((s.caught_up_s - 599.8).abs() < 0.01, "{}", s.caught_up_s);
+        assert!(
+            s.luecken_hinweis().contains("Uhr des Rechners stand"),
+            "{}",
+            s.luecken_hinweis()
+        );
+    }
+
+    #[test]
+    fn der_warnhinweis_gilt_nur_fuer_den_eigenen_durchgang() {
+        // Der erste Durchgang hatte eine echte Luecke. Der zweite lief
+        // sauber -- und trug trotzdem denselben Warnhinweis, weil begin
+        // den Zaehler nicht zuruecksetzte.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.5, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.5, -0.2, 100), t0 + Duration::from_secs(600));
+        assert!(!s.luecken_hinweis().is_empty(), "erster Durchgang warnt");
+
+        let t1 = t0 + Duration::from_secs(900);
+        s.begin(&metrics_t(1.5, -0.2, 0), t1);
+        s.integrate(&metrics_t(1.5, -0.2, 0), t1);
+        s.integrate(&metrics_t(1.5, -0.2, 1), t1 + Duration::from_secs(1));
+
+        assert!(
+            s.luecken_hinweis().is_empty(),
+            "zweiter Durchgang warnt zu Unrecht: {}",
+            s.luecken_hinweis()
+        );
     }
 
     #[test]

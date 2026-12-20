@@ -252,7 +252,11 @@ impl Config {
         std::fs::create_dir_all(dir)?;
         let text = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(Self::path(dir), text)
+        // Geschrieben wird bis zu einmal je Sekunde, auch beim Ziehen
+        // eines Reglers. Ein Absturz genau dort darf nicht alle
+        // Einstellungen kosten -- eine halbe Datei faellt beim naechsten
+        // Start stillschweigend auf die Vorgaben zurueck.
+        crate::export::schreibe_atomar(&Self::path(dir), text.as_bytes())
     }
 }
 

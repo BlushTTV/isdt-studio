@@ -273,7 +273,7 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
     fs::create_dir_all(dir)?;
 
     let json = serde_json::to_string_pretty(report).context("JSON liess sich nicht bauen")?;
-    fs::write(dir.join("ergebnisse.json"), json)
+    schreibe_atomar(&dir.join("ergebnisse.json"), json.as_bytes())
         .context("ergebnisse.json liess sich nicht schreiben")?;
 
     let mut head: Vec<String> = vec![
@@ -339,7 +339,7 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
         out.push('\n');
     }
 
-    fs::write(dir.join("ergebnisse.csv"), out)
+    schreibe_atomar(&dir.join("ergebnisse.csv"), out.as_bytes())
         .context("ergebnisse.csv liess sich nicht schreiben")?;
     Ok(())
 }
@@ -376,6 +376,46 @@ pub fn list_runs(base: &Path) -> Vec<String> {
 /// weitergibt -- in einem Fehlerbericht, in einem Forum --, gibt ihn sonst
 /// mit weiter, ohne es zu merken. Angezeigt wird deshalb nur der Teil ab
 /// dem Datenordner, mit der Umgebungsvariablen davor.
+/// Schreibt eine Datei so, dass sie entweder vollstaendig alt oder
+/// vollstaendig neu ist.
+///
+/// `fs::write` kuerzt die vorhandene Datei erst auf null und schreibt
+/// dann. Trifft ein Absturz, ein Stromausfall oder ein volles
+/// Laufwerk dieses Fenster, bleibt eine halbe Datei zurueck. Bei
+/// `ergebnisse.json` waere das schwer: sie wird nach jedem fertigen
+/// Schacht neu geschrieben und ist der einzige Ort, an dem die
+/// ausgewerteten Ergebnisse stehen -- die Messwerte retten sie nicht.
+///
+/// Darum erst daneben schreiben, dann hinueberschieben. `rename` ist
+/// innerhalb eines Ordners auf allen drei Systemen unteilbar genug.
+///
+/// Steht auch in der Browser-Fassung, weil `write_report` dort
+/// mituebersetzt wird; aufgerufen wird es im Browser nicht.
+pub fn schreibe_atomar(ziel: &Path, inhalt: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let Some(ordner) = ziel.parent() else {
+        return fs::write(ziel, inhalt);
+    };
+    let name = ziel.file_name().unwrap_or_default().to_string_lossy();
+    let neben = ordner.join(format!(".{name}.neu"));
+
+    {
+        let mut f = fs::File::create(&neben)?;
+        f.write_all(inhalt)?;
+        // Ohne das Durchreichen steht nach einem Stromausfall zwar der
+        // Name richtig, aber der Inhalt noch im Zwischenspeicher.
+        f.sync_all()?;
+    }
+    match fs::rename(&neben, ziel) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = fs::remove_file(&neben);
+            Err(e)
+        }
+    }
+}
+
 pub fn pfad_kurz(p: &Path) -> String {
     let voll = p.to_string_lossy().replace('\\', "/");
 
@@ -551,9 +591,20 @@ pub fn delete_runs(base: &Path, ids: &[String]) -> (Vec<String>, Vec<String>) {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
+    // `components()` behaelt einen fuehrenden Punkt als CurDir, "."
+    // hat also genau einen Bestandteil und kaeme sonst durch -- und
+    // `basis.join(".")` ist der Datenordner selbst, den remove_dir_all
+    // dann ganz abraeumen wuerde. Deshalb muss der eine Bestandteil
+    // ein gewoehnlicher Name sein; das faengt ".", "..", Wurzel- und
+    // Laufwerksformen in einem ab.
+    let einfacher_name = matches!(
+        Path::new(run_id).components().next(),
+        Some(std::path::Component::Normal(_))
+    );
     if run_id.is_empty()
         || run_id.contains(['/', '\\', ':'])
         || run_id.contains("..")
+        || !einfacher_name
         || Path::new(run_id).components().count() != 1
     {
         anyhow::bail!("{run_id} ist keine gueltige Laufkennung");
@@ -698,6 +749,29 @@ mod loeschen_tests {
     }
 
     #[test]
+    fn atomar_schreiben_ersetzt_und_laesst_nichts_liegen() {
+        let basis = tempbasis("atomar");
+        let ziel = basis.join("ergebnisse.json");
+        schreibe_atomar(&ziel, b"{\"a\":1}").unwrap();
+        assert_eq!(fs::read_to_string(&ziel).unwrap(), "{\"a\":1}");
+
+        // Zweites Schreiben ersetzt vollstaendig, auch wenn es kuerzer
+        // ist -- kein Rest der alten Fassung bleibt stehen.
+        schreibe_atomar(&ziel, b"{}").unwrap();
+        assert_eq!(fs::read_to_string(&ziel).unwrap(), "{}");
+
+        // Und die Nebendatei ist wieder weg; sonst taucht sie als
+        // vermeintlicher Lauf in der Liste auf.
+        let uebrig: Vec<String> = fs::read_dir(&basis)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(uebrig, vec!["ergebnisse.json".to_string()], "{uebrig:?}");
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    #[test]
     fn loescht_genau_den_angegebenen_lauf() {
         let basis = tempbasis("loeschen");
         fs::create_dir_all(basis.join("2026-12-19_12-00-00")).unwrap();
@@ -812,13 +886,24 @@ mod loeschen_tests {
         let _ = fs::create_dir_all(&nachbar);
         fs::write(nachbar.join("wichtig.txt"), "bitte behalten").unwrap();
 
-        for boese in ["..", "../isdt-test-nachbar", "..\\isdt-test-nachbar", "", "/etc", "C:\\Windows"] {
+        // "." sah lange harmlos aus: genau ein Bestandteil, kein
+        // Trenner, kein "..". Es ist aber der Datenordner selbst.
+        for boese in [
+            "..",
+            "../isdt-test-nachbar",
+            "..\\isdt-test-nachbar",
+            "",
+            ".",
+            "/etc",
+            "C:\\Windows",
+        ] {
             assert!(
                 delete_run(&basis, boese).is_err(),
                 "{boese} haette abgelehnt werden muessen"
             );
         }
         assert!(nachbar.join("wichtig.txt").exists(), "der Nachbarordner ist unberuehrt");
+        assert!(basis.is_dir(), "der Datenordner selbst steht noch");
         let _ = fs::remove_dir_all(&basis);
         let _ = fs::remove_dir_all(&nachbar);
     }

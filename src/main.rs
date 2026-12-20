@@ -145,7 +145,9 @@ fn print_help() {
            isdt-studio --runs-dir <Pfad> anderen Speicherort verwenden\n\
          \n\
          Standard-Speicherort: {}",
-        default_runs_dir().display()
+        // Auch --help landet in Fehlerberichten; der volle Pfad
+        // traegt den Benutzernamen.
+        export::pfad_kurz(&default_runs_dir())
     );
 }
 
