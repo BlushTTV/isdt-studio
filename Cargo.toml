@@ -1,6 +1,6 @@
 [package]
 name = "isdt-studio"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 # Edition 2024 setzt Rust 1.85 voraus. Ohne diese Angabe meldet eine
 # aeltere Werkzeugkette einen Haufen Folgefehler statt zu sagen, dass
