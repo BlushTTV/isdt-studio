@@ -438,7 +438,7 @@ Strom als beendet, damit ein kurzes Aussetzen nicht zwei Bruchstücke erzeugt.
 cargo test
 ```
 
-91 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
+103 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
 Integration samt Sperre gegen den Reststrom, der vollständige Lebenslauf eines
 Mitschnitts und das Einfangen von Unsinn in der Einstellungsdatei — bis hin zu
 einer Fenstergröße, die niemand mehr greifen könnte.
@@ -991,7 +991,7 @@ does not produce two fragments.
 cargo test
 ```
 
-91 tests, among them framing and samples against real captures from the device,
+103 tests, among them framing and samples against real captures from the device,
 the integration including the lock against residual current, the complete life
 cycle of a recording, and the catching of nonsense in the settings file — down
 to a window size nobody could grab any more.

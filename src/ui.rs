@@ -1437,6 +1437,10 @@ impl App {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.labels[idx])
                                         .hint_text("Kürzel, z. B. GG")
+                                        // Hier begrenzen, nicht erst beim
+                                        // Speichern: sonst steht im Feld etwas
+                                        // anderes als spaeter in der Datei.
+                                        .char_limit(crate::config::MAX_KUERZEL)
                                         .desired_width(f32::INFINITY),
                                 );
                                 if self.labels[idx] != before {
@@ -2283,9 +2287,16 @@ impl App {
 
         let mut out = head.join("\t");
         out.push('\n');
+        // Ein Tabulator im Kuerzel wuerde beim Einfuegen in die Tabelle
+        // alle folgenden Spalten um eins verschieben -- in TSV gibt es
+        // keine Anfuehrungszeichen, die das auffangen. Ein eingefuegtes
+        // Kuerzel aus einer anderen Tabelle bringt so etwas leicht mit.
+        let flach = |t: &str| {
+            t.replace(['\t', '\n', '\r'], " ")
+        };
         for r in results {
             let mut row = vec![
-                r.label.clone(),
+                flach(&r.label),
                 (r.slot + 1).to_string(),
                 if r.discharging { "entladen" } else { "geladen" }.to_string(),
                 num(format!("{:.3}", r.u_start_v)),
@@ -2534,7 +2545,7 @@ impl App {
                 .on_hover_text("Den Ordner mit den gespeicherten Läufen öffnen")
                 .clicked()
             {
-                let _ = open_folder(&self.runs_dir);
+                ordner_zeigen(&mut self.status, &self.runs_dir);
             }
         });
 
@@ -2783,6 +2794,7 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(text)
                             .hint_text("z. B. GG")
+                            .char_limit(crate::config::MAX_KUERZEL)
                             .desired_width(200.0),
                     );
                 });
@@ -3049,7 +3061,8 @@ impl App {
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             if ui.small_button("Ordner zeigen").clicked() {
-                                let _ = open_folder(&self.runs_dir.join(&ids[0]));
+                                let ziel = self.runs_dir.join(&ids[0]);
+                                ordner_zeigen(&mut self.status, &ziel);
                             }
                         },
                     );
@@ -3454,9 +3467,9 @@ impl App {
             ui.label(RichText::new("Gerät umbenennen").strong());
             ui.label(
                 RichText::new(
-                    "Höchstens 8 Zeichen. Das Gerät startet danach sofort neu, und die \
-                     Verbindung bricht kurz ab. Eine laufende Ladung oder Entladung geht \
-                     dabei verloren.",
+                    "Höchstens 8 Zeichen, Umlaute zählen doppelt — das Gerät hat dafür \
+                     8 Byte. Es startet danach sofort neu, und die Verbindung bricht kurz \
+                     ab. Eine laufende Ladung oder Entladung geht dabei verloren.",
                 )
                 .color(muted())
                 .size(11.0),
@@ -3467,8 +3480,17 @@ impl App {
                         .hint_text("neuer Name")
                         .desired_width(140.0),
                 );
+                // Nach Byte messen, nicht nach Zeichen: genau so
+                // schneidet das Geraet ab.
+                let belegt = self.rename_to.trim().len();
+                ui.label(
+                    RichText::new(format!("{belegt}/8"))
+                        .color(if belegt > 8 { bad_color() } else { muted() })
+                        .size(11.0),
+                );
                 ui.checkbox(&mut self.rename_armed, "Ich weiß, dass das Gerät neu startet");
-                let can = self.rename_armed && !self.rename_to.trim().is_empty();
+                let can =
+                    self.rename_armed && !self.rename_to.trim().is_empty() && belegt <= 8;
                 if ui
                     .add_enabled(can, egui::Button::new("Umbenennen"))
                     .clicked()
@@ -3929,7 +3951,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let open = ui.button("Ordner öffnen").clicked();
                     if open {
-                        let _ = open_folder(&runs_dir);
+                        ordner_zeigen(&mut self.status, &runs_dir);
                     }
                     ui.button("Anderen Ordner wählen …").clicked()
                 })
@@ -3959,6 +3981,10 @@ impl App {
             .pick_folder()
         {
             self.runs_dir = dir.clone();
+            // Mitspeichern, sonst gilt nach dem naechsten Start wieder
+            // der alte Ort und die Liste ist scheinbar leer.
+            // save_config_if_needed schreibt das im naechsten Bild weg.
+            self.cfg.runs_dir = dir.to_string_lossy().into_owned();
             self.refresh_runs();
             self.sampler.send(Command::SetRunsDir(dir));
             self.status = Some("Neuer Speicherort gilt ab dem nächsten Lauf".into());
@@ -4141,7 +4167,7 @@ fn load_curves(base: &PathBuf, run_id: &str) -> Vec<(u8, Vec<[f64; 4]>)> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
-    let mut lines = text.lines();
+    let mut lines = export::ohne_bom(&text).lines();
     let Some(header) = lines.next() else {
         return Vec::new();
     };
@@ -4214,6 +4240,22 @@ fn describe_slots(model: &str, channels: u8) -> String {
 }
 
 /// Oeffnet einen Ordner im Dateimanager des jeweiligen Systems.
+/// Oeffnet den Ordner und sagt Bescheid, wenn das nicht ging.
+///
+/// Der Rueckgabewert landete dreimal in `let _`: auf einem Linux ohne
+/// xdg-utils -- bei einer schlanken Installation der Normalfall --
+/// passierte beim Druck auf "Ordner zeigen" gar nichts, ohne jede
+/// Erklaerung. Der Pfad geht durch pfad_kurz, damit der Hinweis keinen
+/// Benutzernamen in den Raum stellt.
+fn ordner_zeigen(status: &mut Option<String>, path: &PathBuf) {
+    if let Err(e) = open_folder(path) {
+        *status = Some(format!(
+            "Der Ordner liess sich nicht öffnen ({e}). Er liegt unter {}",
+            export::pfad_kurz(path)
+        ));
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn open_folder(path: &PathBuf) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]

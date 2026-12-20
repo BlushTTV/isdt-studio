@@ -241,9 +241,14 @@ pub fn cmd_sensors() -> Vec<u8> {
 /// Das Geraet startet daraufhin sofort neu. Hoechstens 8 Byte UTF-8.
 pub fn cmd_rename(name: &str) -> Vec<u8> {
     let mut cmd = vec![0xC0];
-    let bytes = name.as_bytes();
-    let take = bytes.len().min(8);
-    cmd.extend_from_slice(&bytes[..take]);
+    // Acht Byte, aber nie mitten in einem Zeichen: "Zellen ü" sind
+    // acht Zeichen und neun Byte, und ein halbes ü ergibt am Geraet
+    // Unsinn. Lieber ein Zeichen weniger als ein kaputtes.
+    let mut take = name.len().min(8);
+    while take > 0 && !name.is_char_boundary(take) {
+        take -= 1;
+    }
+    cmd.extend_from_slice(&name.as_bytes()[..take]);
     cmd.resize(9, 0x00);
     cmd
 }
@@ -340,5 +345,42 @@ mod tests {
         assert_eq!(cmd_rename("AB").len(), 9);
         assert_eq!(cmd_rename("VIELZULANGERNAME").len(), 9);
         assert_eq!(cmd_rename("").len(), 9);
+    }
+}
+
+#[cfg(test)]
+mod umbenennen_tests {
+    use super::*;
+
+    #[test]
+    fn der_name_wird_nie_mitten_im_zeichen_abgeschnitten() {
+        // Acht Zeichen, neun Byte: frueher ging das letzte Byte des
+        // "ü" allein ans Geraet.
+        let cmd = cmd_rename("Zellen ü");
+        assert_eq!(cmd[0], 0xC0);
+        let nutz: Vec<u8> = cmd[1..].iter().copied().take_while(|&b| b != 0).collect();
+        assert!(
+            std::str::from_utf8(&nutz).is_ok(),
+            "kein gueltiges UTF-8: {nutz:02x?}"
+        );
+        assert_eq!(std::str::from_utf8(&nutz).unwrap(), "Zellen ");
+    }
+
+    #[test]
+    fn ein_kurzer_name_bleibt_unveraendert() {
+        let cmd = cmd_rename("C4EVO");
+        let nutz: Vec<u8> = cmd[1..].iter().copied().take_while(|&b| b != 0).collect();
+        assert_eq!(std::str::from_utf8(&nutz).unwrap(), "C4EVO");
+        assert_eq!(cmd.len(), 9, "immer neun Byte lang");
+    }
+
+    #[test]
+    fn umlaute_gehen_als_utf8_hin_und_zurueck() {
+        // Der Weg hin (cmd_rename) und zurueck (parse_device_info)
+        // muessen denselben Zeichensatz benutzen, sonst steht nach
+        // einmal Umbenennen dauerhaft Unsinn auf dem Geraet.
+        let cmd = cmd_rename("Grüße");
+        let nutz: Vec<u8> = cmd[1..].iter().copied().take_while(|&b| b != 0).collect();
+        assert_eq!(String::from_utf8_lossy(&nutz), "Grüße");
     }
 }

@@ -23,7 +23,15 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// Im Browser gibt es std::time::Instant nicht -- ein Aufruf von
+// now() bricht dort mit "time not implemented on this platform" ab.
+// ui.rs schaltet schon um; hier fehlte es, und der erste Pfad, der
+// SlotState in der Demo anfasst, waere darueber gestolpert.
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 use chrono::Local;
 
@@ -356,7 +364,11 @@ impl SlotState {
             mwh: self.mwh,
             runtime_s: self.runtime_s(),
             samples: self.samples.len(),
-            finished_at: Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+            // Mit Zonenversatz: in der doppelten Stunde der
+            // Zeitumstellung ist eine Ortszeit ohne ihn nicht mehr
+            // zuzuordnen, und ein Lauf kann scheinbar vor seinem
+            // Beginn enden.
+            finished_at: Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
             finish_reason: reason,
             chemistry: m.map(|m| m.chemistry_text().0.to_string()).unwrap_or_default(),
             size: m.map(|m| m.size_text().0.to_string()).unwrap_or_default(),
@@ -482,7 +494,9 @@ impl AppState {
         if !out.iter().any(|c| (c - self.cutoff_v).abs() < 0.001) {
             out.push(self.cutoff_v);
         }
-        out.sort_by(|a, b| b.partial_cmp(a).unwrap());
+        // Kein unwrap auf Messwerten: Command::SetCutoffs prueft
+        // nichts, und ein NaN wuerde hier das Programm beenden.
+        out.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
         out
     }
 
@@ -988,7 +1002,7 @@ fn build_row(run_id: &str, slot: &SlotState, m: &Metrics) -> Vec<String> {
     let (size, _) = m.size_text();
     vec![
         run_id.to_string(),
-        Local::now().format("%Y-%m-%dT%H:%M:%S%.3f").to_string(),
+        Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string(),
         format!("{:.3}", slot.runtime_s()),
         (slot.slot + 1).to_string(),
         slot.label.clone(),
@@ -1096,7 +1110,7 @@ fn start_run(
             st.run = Some(RunInfo {
                 id: id.clone(),
                 note,
-                started: Local::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+                started: Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
                 rows: 0,
             });
             st.stats.samples_recorded = 0;
@@ -1196,7 +1210,7 @@ fn handle_command(
             {
                 let mut st = state.lock().unwrap();
                 if let Some(s) = st.slots.iter_mut().find(|s| s.slot == slot) {
-                    s.label = label.chars().take(24).collect();
+                    s.label = label.chars().take(crate::config::MAX_KUERZEL).collect();
                     let l = s.label.clone();
                     // Auch die schon festgehaltenen Ergebnisse umbenennen,
                     // sonst steht in der Tabelle das alte Kuerzel.

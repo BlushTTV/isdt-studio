@@ -114,10 +114,18 @@
   <script>
     // Den Ladehinweis wegnehmen, sobald das Programm zeichnet. Trunk
     // meldet das nicht, also wird einfach auf das erste Bild gewartet.
+    //
+    // Nicht auf "> 0" pruefen: ein <canvas> ohne width-Attribut meldet
+    // die Vorgabe 300x150, nicht 0. Der Hinweis verschwand damit schon
+    // nach 150 ms -- lange bevor die rund 10 MB geladen waren -- und
+    // der Besucher sah den Rest des Downloads eine leere Seite. Auf
+    // dem Entwicklungsrechner mit warmem Zwischenspeicher faellt das
+    // nicht auf, auf einer langsamen Leitung ist es der Normalfall.
     const flaeche = document.getElementById('zeichenflaeche');
     const hinweis = document.getElementById('laedt');
+    const VORGABE_B = 300, VORGABE_H = 150;
     const pruefen = setInterval(() => {
-      if (flaeche.width > 0 && flaeche.height > 0) {
+      if (flaeche.width !== VORGABE_B || flaeche.height !== VORGABE_H) {
         hinweis.remove();
         clearInterval(pruefen);
       }

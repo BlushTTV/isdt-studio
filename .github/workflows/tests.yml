@@ -1,0 +1,87 @@
+# Laesst die Tests laufen -- bei jeder Aenderung am Programm.
+#
+# Bis hierher tat das niemand ausser von Hand auf einem einzigen
+# Windows-Rechner. Die Software soll auf drei Systemen laufen, und
+# gerade die Stellen, an denen sie sich unterscheiden (Pfade, Uhren,
+# Zeichensaetze), sind die, an denen etwas schiefgeht. Ein Fehler, der
+# nur unter Linux auftritt, faellt sonst erst dem ersten Nutzer auf.
+#
+# Absichtlich nur Aktionen von GitHub selbst, wie in release.yml.
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/tests.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  # Auch von Hand anstossbar, etwa nach einer neuen Rust-Fassung.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests auf ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Nicht abbrechen, wenn ein System faellt: gerade der
+      # Unterschied zwischen den Systemen ist die Auskunft.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zwischenspeicher
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: tests-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+
+      # hidapi braucht unter Linux die Entwicklungsdateien von libudev,
+      # sonst scheitert schon das Uebersetzen.
+      - name: Systempakete (nur Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev
+
+      - name: Tests
+        run: cargo test
+
+  browser:
+    name: Browser-Fassung uebersetzt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: WebAssembly-Ziel
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Zwischenspeicher
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: wasm-${{ hashFiles('Cargo.lock') }}
+
+      # Die Demo wird nur bei Aenderungen an src/ neu veroeffentlicht.
+      # Dass sie sich ueberhaupt noch uebersetzen laesst, soll vorher
+      # auffallen und nicht erst beim Veroeffentlichen.
+      - name: Uebersetzen
+        run: cargo check --target wasm32-unknown-unknown

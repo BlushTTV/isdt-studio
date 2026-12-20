@@ -177,11 +177,45 @@ pub fn zahl(s: &str) -> Option<f64> {
 }
 
 /// Setzt eine Zeile zusammen, auf Wunsch mit Dezimalkomma.
-fn join_row(fields: &[String], comma: bool) -> String {
+/// Spalten mit Text, die kein Dezimalkomma bekommen duerfen.
+///
+/// `decimal_comma` kann einem Feld nicht ansehen, ob es eine Zahl
+/// sein soll: ein Kuerzel wie "1.2" besteht nur aus Ziffern und
+/// Punkt und wurde frueher zu "1,2" -- in der CSV stand dann ein
+/// anderes Kuerzel als im JSON und in den Einstellungen.
+const SAMPLE_TEXT: &[usize] = &[4]; // kuerzel
+const ERGEBNIS_TEXT: &[usize] = &[0, 11]; // kuerzel, grund
+
+/// Die Kennzeichnung, an der Excel unter Windows UTF-8 erkennt.
+///
+/// Ohne sie liest es eine CSV nach der Landes-Codepage, und aus
+/// "entlädt" wird "entlÃ¤dt". Geschrieben wird sie nur zusammen mit
+/// dem Dezimalkomma: wer das einschaltet, zielt auf genau dieses
+/// Excel. Wer Punkt behaelt, will die Datei meist weiterverarbeiten,
+/// und dort stoert eine BOM mehr als sie hilft.
+pub const BOM: &str = "\u{feff}";
+
+/// Nimmt eine fuehrende BOM weg, falls eine da ist.
+///
+/// Noetig fuer die eigenen Dateien, seit sie mit Dezimalkomma eine
+/// bekommen -- und ebenso fuer von Hand bearbeitete: der Windows-
+/// Editor setzt beim Speichern als "UTF-8" eine davor. Ohne das
+/// klebt sie am ersten Spaltennamen, und beim JSON scheitert schon
+/// das Einlesen.
+pub fn ohne_bom(s: &str) -> &str {
+    s.strip_prefix(BOM).unwrap_or(s)
+}
+
+fn join_row(fields: &[String], comma: bool, text_spalten: &[usize]) -> String {
     fields
         .iter()
-        .map(|f| {
-            let f = if comma { decimal_comma(f) } else { f.clone() };
+        .enumerate()
+        .map(|(i, f)| {
+            let f = if comma && !text_spalten.contains(&i) {
+                decimal_comma(f)
+            } else {
+                f.clone()
+            };
             csv_feld(&f)
         })
         .collect::<Vec<_>>()
@@ -206,6 +240,9 @@ impl RunWriter {
         let file = File::create(&path)
             .with_context(|| format!("{} liess sich nicht anlegen", pfad_kurz(&path)))?;
         let mut sink = BufWriter::new(file);
+        if comma {
+            write!(sink, "{BOM}")?;
+        }
         writeln!(sink, "{}", SAMPLE_COLUMNS.join(";"))?;
         Ok(Self {
             dir,
@@ -217,7 +254,11 @@ impl RunWriter {
 
     /// Haengt eine Zeile an.
     pub fn write_row(&mut self, fields: &[String]) -> Result<()> {
-        writeln!(self.sink, "{}", join_row(fields, self.comma))?;
+        writeln!(
+            self.sink,
+            "{}",
+            join_row(fields, self.comma, SAMPLE_TEXT)
+        )?;
         self.rows += 1;
         // Alle 20 Zeilen auf die Platte durchreichen, damit ein Absturz
         // nicht Stunden an Messung mitnimmt.
@@ -300,6 +341,9 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
     }
 
     let mut out = String::new();
+    if comma {
+        out.push_str(BOM);
+    }
     out.push_str(&head.join(";"));
     out.push('\n');
 
@@ -335,7 +379,7 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
                 }
             }
         }
-        out.push_str(&join_row(&row, comma));
+        out.push_str(&join_row(&row, comma, ERGEBNIS_TEXT));
         out.push('\n');
     }
 
@@ -655,7 +699,7 @@ pub fn load_report(base: &Path, run_id: &str) -> Result<RunReport> {
     let path = base.join(run_id).join("ergebnisse.json");
     let text = fs::read_to_string(&path)
         .with_context(|| format!("{} liess sich nicht lesen", pfad_kurz(&path)))?;
-    serde_json::from_str(&text).context("ergebnisse.json ist beschaedigt")
+    serde_json::from_str(ohne_bom(&text)).context("ergebnisse.json ist beschaedigt")
 }
 
 #[cfg(test)]
@@ -669,6 +713,7 @@ mod csv_tests {
         let zeile = join_row(
             &["Varta;AAA".into(), "1".into(), "1.234".into()],
             false,
+            &[],
         );
         let f = csv_zerlegen(&zeile);
         assert_eq!(f.len(), 3, "Zeile: {zeile}");
@@ -678,7 +723,7 @@ mod csv_tests {
 
     #[test]
     fn anfuehrungszeichen_im_kuerzel_ueberleben() {
-        let zeile = join_row(&[r#"Zelle "A""#.into(), "2".into()], false);
+        let zeile = join_row(&[r#"Zelle "A""#.into(), "2".into()], false, &[]);
         let f = csv_zerlegen(&zeile);
         assert_eq!(f.len(), 2);
         assert_eq!(f[0], r#"Zelle "A""#);
@@ -686,7 +731,7 @@ mod csv_tests {
 
     #[test]
     fn zeilenumbruch_im_kuerzel_bleibt_ein_feld() {
-        let zeile = join_row(&["oben\nunten".into(), "3".into()], false);
+        let zeile = join_row(&["oben\nunten".into(), "3".into()], false, &[]);
         assert_eq!(csv_zerlegen(&zeile).len(), 2);
     }
 
@@ -694,7 +739,7 @@ mod csv_tests {
     fn dezimalkomma_laesst_sich_wieder_lesen() {
         // Der Fehler, der die Vergleichskurven leer liess: geschrieben
         // mit Komma, gelesen mit parse::<f64>() -- jeder Punkt fiel durch.
-        let zeile = join_row(&["1".into(), "0.792".into(), "-1.5".into()], true);
+        let zeile = join_row(&["1".into(), "0.792".into(), "-1.5".into()], true, &[]);
         assert!(zeile.contains("0,792"), "Zeile: {zeile}");
         let f = csv_zerlegen(&zeile);
         assert_eq!(zahl(&f[1]), Some(0.792));
@@ -732,7 +777,7 @@ mod csv_tests {
     fn gewoehnliche_zeilen_bleiben_unveraendert() {
         // Maskiert wird nur, wo noetig: alte Dateien und fremde
         // Werkzeuge sollen nichts Neues zu sehen bekommen.
-        let zeile = join_row(&["GG".into(), "1".into(), "1.234".into()], false);
+        let zeile = join_row(&["GG".into(), "1".into(), "1.234".into()], false, &[]);
         assert_eq!(zeile, "GG;1;1.234");
     }
 }
@@ -746,6 +791,42 @@ mod loeschen_tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn ein_kuerzel_das_wie_eine_zahl_aussieht_bleibt_unangetastet() {
+        // "1.2" besteht nur aus Ziffern und Punkt. Frueher stand in
+        // der CSV "1,2" und im JSON "1.2" -- dieselbe Zelle unter zwei
+        // Namen.
+        let felder: Vec<String> = vec!["1.2".into(), "3".into(), "0.792".into()];
+        let zeile = join_row(&felder, true, &[0]);
+        assert_eq!(zeile, "1.2;3;0,792");
+    }
+
+    #[test]
+    fn eine_bom_am_anfang_stoert_das_lesen_nicht() {
+        assert_eq!(ohne_bom("\u{feff}lauf;zeit"), "lauf;zeit");
+        assert_eq!(ohne_bom("lauf;zeit"), "lauf;zeit", "ohne BOM unveraendert");
+    }
+
+    #[test]
+    fn ein_bericht_mit_bom_laesst_sich_lesen() {
+        // So speichert der Windows-Editor, wenn jemand ein Kuerzel von
+        // Hand ausbessert. Frueher galt der Lauf danach als
+        // unvollstaendig und liess sich nicht mehr bearbeiten.
+        let basis = tempbasis("bom");
+        let dir = basis.join("2026-12-19_12-00-00");
+        fs::create_dir_all(&dir).unwrap();
+        // Von Hand gebaut statt ueber den Schreiber: hier geht es nur
+        // um das Zeichen am Anfang.
+        let json = r#"{"run_id":"2026-12-19_12-00-00","note":"","started":"",
+            "device_model":"","device_name":"","app_version":"","studio_version":"",
+            "cutoff_v":0.9,"cutoffs":[],"results":[]}"#;
+        fs::write(dir.join("ergebnisse.json"), format!("{BOM}{json}")).unwrap();
+
+        let gelesen = load_report(&basis, "2026-12-19_12-00-00").expect("mit BOM lesbar");
+        assert_eq!(gelesen.run_id, "2026-12-19_12-00-00");
+        let _ = fs::remove_dir_all(&basis);
     }
 
     #[test]

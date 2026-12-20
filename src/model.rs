@@ -264,12 +264,14 @@ pub fn parse_device_info(payload: &[u8]) -> Option<DeviceInfo> {
         payload
             .get(r)
             .map(|s| {
-                s.iter()
-                    .take_while(|&&c| c != 0)
-                    .map(|&c| c as char)
-                    .collect::<String>()
-                    .trim()
-                    .to_string()
+                // `c as char` waere Latin-1: aus den zwei Bytes eines
+                // "ü" wuerden zwei Zeichen. Geschrieben wird der Name
+                // aber als UTF-8 (protocol::cmd_rename), also muss er
+                // auch so gelesen werden -- sonst steht nach einmal
+                // Umbenennen dauerhaft "GrÃ¼ÃŸe" auf dem Geraet und in
+                // jeder kuenftigen ergebnisse.json.
+                let roh: Vec<u8> = s.iter().copied().take_while(|&c| c != 0).collect();
+                String::from_utf8_lossy(&roh).trim().to_string()
             })
             .unwrap_or_default()
     };

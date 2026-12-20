@@ -63,6 +63,16 @@ impl Accent {
     }
 }
 
+/// Hoechstlaenge eines Kuerzels, in Zeichen.
+///
+/// Dieselbe Zahl galt vorher an drei Stellen verschieden: die
+/// Oberflaeche nahm beliebig viel, der Messthread kuerzte bei 24, die
+/// Einstellungen bei 16. Wer 20 Zeichen eintippte, fand sie im
+/// geschriebenen Lauf wieder, nach dem naechsten Programmstart aber
+/// nur noch 16 -- derselbe Lauf trug dann zwei Kuerzel, und beim
+/// Vergleichen zaehlten sie als zwei verschiedene Zellen.
+pub const MAX_KUERZEL: usize = 16;
+
 /// Alles, was die Oberflaeche sich merkt.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -144,6 +154,15 @@ pub struct Config {
     pub window_size: Option<[f32; 2]>,
     /// Ob das Fenster maximiert war.
     pub maximized: bool,
+    /// Der selbst gewaehlte Ordner fuer die Messungen, leer fuer den
+    /// Vorgabeort.
+    ///
+    /// Vorher merkte sich das Programm ihn nicht: wer in den
+    /// Einstellungen einen anderen Ordner aussuchte, fand nach dem
+    /// naechsten Start wieder den alten vor -- und darin keinen
+    /// einzigen seiner Laeufe. Dass sie noch da waren, nur woanders,
+    /// stand nirgends.
+    pub runs_dir: String,
 }
 
 impl Default for Config {
@@ -169,6 +188,7 @@ impl Default for Config {
             min_run_mah: 1.0,
             window_size: None,
             maximized: false,
+            runs_dir: String::new(),
         }
     }
 }
@@ -186,7 +206,7 @@ impl Config {
     pub fn load(dir: &Path) -> Self {
         let mut cfg: Config = std::fs::read_to_string(Self::path(dir))
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| serde_json::from_str(crate::export::ohne_bom(&s)).ok())
             .unwrap_or_default();
         cfg.repair();
         cfg
@@ -227,8 +247,8 @@ impl Config {
             }
         }
         for l in self.labels.iter_mut() {
-            if l.chars().count() > 16 {
-                *l = l.chars().take(16).collect();
+            if l.chars().count() > MAX_KUERZEL {
+                *l = l.chars().take(MAX_KUERZEL).collect();
             }
         }
     }

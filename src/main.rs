@@ -98,24 +98,58 @@ fn main() -> Result<()> {
         return probe();
     }
 
+    // Die Einstellungen liegen im Programmordner, nicht im Messordner:
+    // wer mit --runs-dir eine andere Platte ansteuert, will deswegen
+    // nicht seine Kuerzel und sein Farbthema verlieren.
+    let config_dir = app_dir();
+    if let Err(e) = std::fs::create_dir_all(&config_dir) {
+        // Kein Abbruch -- messen geht auch ohne gespeicherte
+        // Einstellungen. Aber es soll nicht stillschweigend geschehen.
+        eprintln!(
+            "Hinweis: {} liess sich nicht anlegen ({e}). Einstellungen \
+             werden nicht gespeichert.",
+            export::pfad_kurz(&config_dir)
+        );
+    }
+
+    // Die Einstellungen schon hier lesen: die Fenstergroesse muss
+    // feststehen, bevor das Fenster aufgeht.
+    let cfg = crate::config::Config::load(&config_dir);
+
+    // Reihenfolge: --runs-dir schlaegt alles, dann der zuletzt selbst
+    // gewaehlte Ordner, dann der Vorgabeort. Einen gespeicherten
+    // Ordner, den es nicht mehr gibt (abgezogener Stick, umbenannter
+    // Netzpfad), nicht blind wieder anlegen -- sonst liegt am Ende ein
+    // leerer Ordner da, wo einmal ein Stick war, und die Laeufe
+    // scheinen verschwunden.
     let runs_dir = match args.iter().position(|a| a == "--runs-dir") {
         Some(i) => args
             .get(i + 1)
             .map(PathBuf::from)
             .unwrap_or_else(default_runs_dir),
-        None => default_runs_dir(),
+        None => {
+            let gemerkt = PathBuf::from(&cfg.runs_dir);
+            if !cfg.runs_dir.is_empty() && gemerkt.is_dir() {
+                gemerkt
+            } else {
+                if !cfg.runs_dir.is_empty() {
+                    eprintln!(
+                        "Hinweis: {} ist nicht erreichbar, es gilt wieder der \
+                         Vorgabeort.",
+                        export::pfad_kurz(&gemerkt)
+                    );
+                }
+                default_runs_dir()
+            }
+        }
     };
-    let _ = std::fs::create_dir_all(&runs_dir);
-
-    // Die Einstellungen liegen im Programmordner, nicht im Messordner:
-    // wer mit --runs-dir eine andere Platte ansteuert, will deswegen
-    // nicht seine Kuerzel und sein Farbthema verlieren.
-    let config_dir = app_dir();
-    let _ = std::fs::create_dir_all(&config_dir);
-
-    // Die Einstellungen schon hier lesen: die Fenstergroesse muss
-    // feststehen, bevor das Fenster aufgeht.
-    let cfg = crate::config::Config::load(&config_dir);
+    if let Err(e) = std::fs::create_dir_all(&runs_dir) {
+        eprintln!(
+            "Achtung: {} liess sich nicht anlegen ({e}). Messungen lassen \
+             sich dort nicht speichern.",
+            export::pfad_kurz(&runs_dir)
+        );
+    }
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
