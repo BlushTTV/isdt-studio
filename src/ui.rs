@@ -3251,17 +3251,40 @@ impl App {
         plot.show(ui, |pui| {
             let mut ci = 0usize;
             for (run_id, report, curves) in loaded {
+                // Welcher Durchgang eines Schachts gerade an der Reihe
+                // ist. Vorher stand hier `find`, also immer das *erste*
+                // Ergebnis dieses Schachts -- bei zwei Durchgaengen
+                // trugen beide Kurven dasselbe Kuerzel und dieselben
+                // Werte, obwohl es zwei verschiedene Messungen waren.
+                let mut durchgang: std::collections::BTreeMap<u8, usize> = Default::default();
+                let mut anzahl: std::collections::BTreeMap<u8, usize> = Default::default();
+                for (slot, _) in curves {
+                    *anzahl.entry(*slot).or_insert(0) += 1;
+                }
                 for (slot, pts) in curves {
+                    let nr = {
+                        let n = durchgang.entry(*slot).or_insert(0);
+                        let jetzt = *n;
+                        *n += 1;
+                        jetzt
+                    };
                     if pts.len() < 2 {
                         continue;
                     }
-                    let label = report
+                    let mut label = report
                         .results
                         .iter()
-                        .find(|r| r.slot + 1 == *slot)
+                        .filter(|r| r.slot + 1 == *slot)
+                        .nth(nr)
                         .map(|r| r.label.clone())
                         .filter(|l| !l.is_empty())
                         .unwrap_or_else(|| format!("S{slot}"));
+                    // Lief der Schacht mehrfach, muss die Legende das
+                    // sagen, sonst stehen zwei gleich benannte Kurven
+                    // nebeneinander.
+                    if anzahl.get(slot).copied().unwrap_or(1) > 1 {
+                        label = format!("{label} ({}. Durchgang)", nr + 1);
+                    }
                     let short: String = run_id.chars().skip(5).take(11).collect();
                     let data: Vec<[f64; 2]> = pts
                         .iter()
@@ -4237,6 +4260,38 @@ impl App {
     }
 }
 
+/// Teilt die Messpunkte eines Schachts in einzelne Durchgaenge.
+///
+/// In einem Mitschnitt kann derselbe Schacht mehrfach anfangen -- erst
+/// entladen, dann laden, oder zweimal dasselbe. Jeder Durchgang zaehlt
+/// seine Zeit von vorn, in `messwerte.csv` stehen sie aber
+/// untereinander. Wer die Zeilen eines Schachts einfach aneinanderhaengt,
+/// bekommt eine Kurve, in der die Zeit zurueckspringt: zwei Entladungen
+/// als eine, mit Schwellenwerten ueber beide hinweg und einer Laufzeit,
+/// die es nie gab.
+///
+/// Der Ruecksprung ist zugleich das Trennzeichen -- etwas anderes steht
+/// in der Datei nicht, und ein neuer Durchgang faengt immer bei null an.
+fn in_durchgaenge_teilen(punkte: Vec<[f64; 4]>) -> Vec<Vec<[f64; 4]>> {
+    let mut out: Vec<Vec<[f64; 4]>> = Vec::new();
+    for p in punkte {
+        let faengt_an = match out.last() {
+            None => true,
+            // Gleiche Zeitstempel trennen nicht: die entstehen, wenn
+            // eine Luecke keine Zeit zaehlt, weil das Geraet stromlos
+            // war. Nur ein echter Ruecksprung ist ein neuer Durchgang.
+            Some(lauf) => lauf.last().is_some_and(|v| p[0] < v[0]),
+        };
+        if faengt_an {
+            out.push(Vec::new());
+        }
+        if let Some(lauf) = out.last_mut() {
+            lauf.push(p);
+        }
+    }
+    out
+}
+
 /// Liest die Kurven eines gespeicherten Laufs aus der Messwertdatei.
 ///
 /// Gibt je Schacht eine Liste aus `[t_s, u_v, mah, mwh]` zurueck. Nur
@@ -4299,7 +4354,17 @@ fn load_curves(base: &PathBuf, run_id: &str) -> Vec<(u8, Vec<[f64; 4]>)> {
         };
         by_slot.entry(slot).or_default().push([t, u, mah, mwh]);
     }
-    by_slot.into_iter().collect()
+    // Je Schacht koennen mehrere Durchgaenge herauskommen. Die Liste
+    // darf denselben Schacht also mehrfach enthalten, in der
+    // Reihenfolge, in der die Durchgaenge liefen.
+    by_slot
+        .into_iter()
+        .flat_map(|(slot, pts)| {
+            in_durchgaenge_teilen(pts)
+                .into_iter()
+                .map(move |lauf| (slot, lauf))
+        })
+        .collect()
 }
 
 /// Beschreibt die Schaechte: Anzahl, und welche Zellen hineingehoeren.
@@ -4513,6 +4578,60 @@ mod achsen_tests {
 #[cfg(test)]
 mod kurven_tests {
     use super::*;
+
+    #[test]
+    fn ein_schacht_mit_zwei_durchgaengen_wird_getrennt() {
+        // So steht es in messwerte.csv, wenn ein Schacht erst entlaedt
+        // und das Geraet danach im selben Mitschnitt mit dem Laden
+        // anfaengt: die Zeit faengt wieder bei null an.
+        let punkte = vec![
+            [0.0, 1.30, 0.0, 0.0],
+            [10.0, 1.20, 0.6, 0.7],
+            [20.0, 1.10, 1.2, 1.4],
+            // Zweiter Durchgang.
+            [0.0, 1.25, 0.0, 0.0],
+            [10.0, 1.35, 0.6, 0.8],
+        ];
+        let teile = in_durchgaenge_teilen(punkte);
+        assert_eq!(teile.len(), 2, "zwei Durchgaenge erwartet");
+        assert_eq!(teile[0].len(), 3);
+        assert_eq!(teile[1].len(), 2);
+        assert_eq!(teile[1][0][1], 1.25, "der zweite faengt beim Ladepunkt an");
+        for teil in &teile {
+            assert!(
+                teil.windows(2).all(|w| w[1][0] >= w[0][0]),
+                "in einem Durchgang darf die Zeit nicht zurueckspringen"
+            );
+        }
+    }
+
+    #[test]
+    fn gleiche_zeitstempel_trennen_keinen_durchgang() {
+        // Die entstehen, wenn eine Luecke keine Zeit zaehlt, weil das
+        // Geraet stromlos war -- ein Durchgang bleibt es trotzdem.
+        let punkte = vec![
+            [0.0, 1.30, 0.0, 0.0],
+            [10.0, 1.20, 0.6, 0.7],
+            [10.0, 1.19, 0.6, 0.7],
+            [20.0, 1.10, 1.2, 1.4],
+        ];
+        assert_eq!(in_durchgaenge_teilen(punkte).len(), 1);
+    }
+
+    #[test]
+    fn ein_einzelner_durchgang_bleibt_einer() {
+        let punkte: Vec<[f64; 4]> = (0..50)
+            .map(|i| [i as f64, 1.3 - i as f64 * 0.005, i as f64, i as f64])
+            .collect();
+        let teile = in_durchgaenge_teilen(punkte.clone());
+        assert_eq!(teile.len(), 1);
+        assert_eq!(teile[0], punkte);
+    }
+
+    #[test]
+    fn keine_punkte_ergeben_keinen_durchgang() {
+        assert!(in_durchgaenge_teilen(Vec::new()).is_empty());
+    }
 
     #[test]
     fn kurze_kurven_bleiben_unveraendert() {

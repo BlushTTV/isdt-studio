@@ -93,6 +93,54 @@ fn eine_rueckwaerts_laufende_zeitachse_wird_abgelehnt() {
 }
 
 #[test]
+fn getrennt_ist_schacht_2_wieder_auswertbar() {
+    // Die Gegenprobe zum Riegel: Schacht 2 liefert als Ganzes nichts,
+    // weil zwei Durchgaenge darin stecken. Getrennt -- so wie es die
+    // Vergleichsansicht jetzt tut -- ist jeder Teil fuer sich eine
+    // saubere Kurve und wieder auswertbar.
+    let m = mitschnitt();
+    let s2 = m.get("2").expect("Schacht 2 muss im Mitschnitt liegen");
+    let alle = messpunkte(s2);
+
+    assert!(
+        evaluate(&alle, 1.00).is_none(),
+        "als Ganzes darf das nichts ergeben"
+    );
+
+    // Am Ruecksprung teilen.
+    let mut teile: Vec<Vec<Sample>> = Vec::new();
+    for p in alle {
+        let faengt_an = teile
+            .last()
+            .is_none_or(|t: &Vec<Sample>| t.last().is_some_and(|v| p.t_s < v.t_s));
+        if faengt_an {
+            teile.push(Vec::new());
+        }
+        teile.last_mut().unwrap().push(p);
+    }
+    assert_eq!(teile.len(), 2, "zwei Durchgaenge erwartet");
+
+    // Der laengere ist die eigentliche Entladung.
+    let lang = teile.iter().max_by_key(|t| t.len()).unwrap();
+    assert!(lang.len() > 1000, "nur {} Punkte", lang.len());
+    let r = evaluate(lang, 1.00).expect("der getrennte Durchgang ist auswertbar");
+    assert!(
+        r.runtime_s > 0.0,
+        "Laufzeit {:.1} s -- getrennt darf sie nicht mehr negativ sein",
+        r.runtime_s
+    );
+    assert!(r.mah > 0.0 && r.mah.is_finite());
+
+    // Und die Monotonie gilt auch hier.
+    let tief = evaluate(lang, 0.95).map(|x| x.mah).unwrap_or(0.0);
+    assert!(
+        tief >= r.mah - 1e-6,
+        "0,95 V ergibt {tief:.1} mAh, 1,00 V aber {:.1} mAh",
+        r.mah
+    );
+}
+
+#[test]
 fn der_echte_mitschnitt_ist_noch_lesbar() {
     let m = mitschnitt();
     assert_eq!(m.len(), 4, "vier Schaechte erwartet");
