@@ -28,6 +28,10 @@ mod demo;
 mod device;
 mod export;
 mod model;
+/// Haelt den Rechner waehrend einer Aufzeichnung wach. Im Browser
+/// gibt es nichts einzuschlafen.
+#[cfg(not(target_arch = "wasm32"))]
+mod power;
 /// Das Rahmenformat des Geraets. Nur die Geraeteschicht braucht es.
 #[cfg(not(target_arch = "wasm32"))]
 mod protocol;

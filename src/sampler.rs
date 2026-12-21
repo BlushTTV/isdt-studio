@@ -76,6 +76,25 @@ pub const MAX_SWEEP: Duration = Duration::from_millis(5000);
 /// nichts integriert, der Messwert bleibt davon also unberuehrt.
 const FINISH_AFTER: Duration = Duration::from_secs(4);
 
+/// Wie lange ein abgeschlossener Schacht ruhig sein muss, bevor er
+/// wieder scharf gestellt wird.
+///
+/// Die Sperre gegen den Reststrom war vorher 200 ms nach dem Abschluss
+/// schon wieder offen: `finish()` setzt `armed = false`, der Abschluss
+/// faellt aber selbst in einen stromlosen Messwert, und der naechste
+/// Durchlauf stellte ueber "Strom ist versiegt" sofort wieder scharf.
+/// Der abklingende Nachladestrom des C4 EVO galt dann als neuer
+/// Durchgang: die eben fertige Karte sprang von 1830 mAh auf 0 zurueck,
+/// die Kurve war weg, und in ergebnisse.csv stand ein zweiter
+/// Durchgang mit ein paar mAh neben dem echten.
+const REARM_AFTER: Duration = Duration::from_secs(60);
+
+/// Ab wann ein Geraet als stehengeblieben gilt.
+///
+/// Der C4 EVO erneuert seine Werte rund jede Sekunde. Eine Minute ohne
+/// jede Aenderung an allen Schaechten ist kein Messrauschen mehr.
+const STALE_AFTER: Duration = Duration::from_secs(60);
+
 /// Was die Laufzeit des Geraets seit dem letzten Messpunkt aussagt.
 enum Geraetezeit {
     /// Sie ist um so viele Sekunden gewachsen.
@@ -151,6 +170,13 @@ pub struct SlotState {
     pub updates: u64,
     /// Die zuletzt gemeldete Laufzeit des Geraets, fuer Messluecken.
     pub last_dev_time_s: Option<u32>,
+    /// Die rohe Uhrzeit des vorigen Messpunkts seit Laufbeginn.
+    ///
+    /// Getrennt von `Sample::t_s`, weil dort die *gezaehlte* Zeit
+    /// steht: den Abstand zweier Messpunkte muss die echte Uhr
+    /// liefern, sonst waere eine Luecke an der eigenen Achse nicht
+    /// mehr zu erkennen.
+    last_t_roh_s: f64,
     /// Sekunden, die bei der Integration uebersprungen wurden.
     ///
     /// Nur dann groesser 0, wenn die Uhr eine Luecke zeigt, die
@@ -189,6 +215,7 @@ impl SlotState {
             results: Vec::new(),
             updates: 0,
             last_dev_time_s: None,
+            last_t_roh_s: 0.0,
             skipped_s: 0.0,
             caught_up_s: 0.0,
             discharging: false,
@@ -217,6 +244,7 @@ impl SlotState {
         self.mah = 0.0;
         self.mwh = 0.0;
         self.t0 = Some(now);
+        self.last_t_roh_s = 0.0;
         self.inactive_since = None;
         self.discharging = m.is_discharging();
         self.u_start_v = if self.last_idle_voltage > 0.0 {
@@ -235,18 +263,36 @@ impl SlotState {
     }
 
     fn integrate(&mut self, m: &Metrics, now: Instant) {
-        let t_rel = match self.t0 {
+        // Zwei Zeitachsen, und das mit Absicht.
+        //
+        // `t_roh` ist die Uhr des Rechners seit Laufbeginn. Sie dient
+        // nur dazu, den Abstand zum vorigen Messpunkt zu bestimmen.
+        //
+        // `t_s` im Messpunkt traegt dagegen die *gezaehlte* Zeit:
+        // Messluecken, in denen nachweislich nichts floss, fehlen
+        // darin. Frueher stand hier die rohe Uhrzeit, und damit
+        // widersprachen sich die eigenen Zahlen: `mah` liess eine
+        // Luecke aus, waehrend analysis::evaluate dieselbe Luecke ueber
+        // dieselben Messpunkte wieder mitrechnete. Nach zehn Minuten
+        // Ruhezustand bei 0,2 A stand im selben Bericht "1800 mAh" und
+        // darunter "bis 0,90 V: 1833 mAh -- Gemessen". Aus derselben
+        // Achse faellt auch die Laufzeit, und damit der daraus
+        // ablesbare Mittelstrom.
+        let t_roh = match self.t0 {
             Some(t0) => now.duration_since(t0).as_secs_f64(),
             None => 0.0,
         };
-        let new = Sample {
-            t_s: t_rel,
-            u_v: m.voltage_v,
-            i_a: m.current_abs_a(),
-        };
+        let u_v = m.voltage_v;
+        let i_a = m.current_abs_a();
 
-        if let Some(prev) = self.samples.last() {
-            let dt_uhr = new.t_s - prev.t_s;
+        // Die Werte des Vorgaengers herauskopieren, bevor gerechnet
+        // wird: sonst haelt der Verweis auf self.samples die Ausleihe,
+        // waehrend self.mah geschrieben werden soll.
+        let vorher = self.samples.last().map(|p| (p.t_s, p.u_v, p.i_a));
+        let t_s = match vorher {
+            None => 0.0,
+            Some((p_t, p_u, p_i)) => {
+                let dt_uhr = t_roh - self.last_t_roh_s;
             // Ueber eine Luecke hinweg einfach weiterzurechnen erfindet
             // Kapazitaet, wenn das Geraet in der Zeit gar nicht lief --
             // etwa nach einem Ruhezustand des Rechners. Sie zu
@@ -277,18 +323,24 @@ impl SlotState {
                     self.caught_up_s += dg - dt_uhr;
                     dg
                 }
-                // Meldet das Geraet keine Laufzeit, bleibt nur die Uhr.
-                _ => dt_uhr,
-            };
-            let dt_h = dt_s / 3600.0;
-            if dt_h > 0.0 {
-                let i_avg_ma = (prev.i_a + new.i_a) / 2.0 * 1000.0;
-                let p_avg_mw = (prev.u_v * prev.i_a + new.u_v * new.i_a) / 2.0 * 1000.0;
-                self.mah += i_avg_ma * dt_h;
-                self.mwh += p_avg_mw * dt_h;
+                    // Meldet das Geraet keine Laufzeit, bleibt nur die Uhr.
+                    _ => dt_uhr,
+                };
+                let dt_h = dt_s / 3600.0;
+                if dt_h > 0.0 {
+                    let i_avg_ma = (p_i + i_a) / 2.0 * 1000.0;
+                    let p_avg_mw = (p_u * p_i + u_v * i_a) / 2.0 * 1000.0;
+                    self.mah += i_avg_ma * dt_h;
+                    self.mwh += p_avg_mw * dt_h;
+                }
+                // Die gezaehlte Achse waechst nur um das, was auch
+                // gezaehlt wurde.
+                p_t + dt_s
             }
-        }
+        };
+        self.last_t_roh_s = t_roh;
 
+        let new = Sample { t_s, u_v, i_a };
         self.samples.push(new);
         self.curve.push(CurvePoint {
             t_s: new.t_s,
@@ -311,6 +363,23 @@ impl SlotState {
     ///
     /// Stillschweigend weniger zu zaehlen waere schlimmer als zu viel:
     /// die Zahl saehe richtig aus. Darum steht es in der Zeile.
+    /// Ob ein abgeschlossener Schacht wieder scharf gestellt werden
+    /// darf.
+    ///
+    /// Die Zelle herauszunehmen ist das eindeutige Zeichen fuer einen
+    /// neuen Versuch; sonst muss erst eine Weile wirklich nichts mehr
+    /// geflossen sein.
+    fn darf_wieder_scharf(&self, m: &Metrics, at: Instant) -> bool {
+        if !m.has_cell() {
+            return true;
+        }
+        match self.inactive_since {
+            Some(seit) => at.duration_since(seit) >= REARM_AFTER,
+            // Ohne Zeitstempel gibt es nichts abzuwarten.
+            None => true,
+        }
+    }
+
     fn geraetezeit(&self, m: &Metrics) -> Geraetezeit {
         match self.last_dev_time_s {
             Some(vorher) if vorher > 0 && m.device_time_s > 0 => {
@@ -439,6 +508,35 @@ pub struct AppState {
     pub cutoffs: Vec<f64>,
     /// Durchgaenge darunter werden nicht festgehalten; siehe Config.
     pub min_run_mah: f64,
+    /// Ob der Rechner waehrend eines Laufs wach gehalten werden soll.
+    pub keep_awake: bool,
+    /// Ob die Anforderung gerade tatsaechlich gehalten wird. Nur zum
+    /// Anzeigen -- auf macOS und Linux bleibt sie falsch.
+    pub awake_held: bool,
+    /// Ob das Geraet seit einer Weile nichts Neues mehr meldet.
+    ///
+    /// Waehrend einer Entladung aendert sich jede Sekunde etwas. Kommt
+    /// ueber eine Minute kein neuer Wert, steht das Geraet -- und das
+    /// sah man der Oberflaeche bisher nicht an: sie meldete weiter
+    /// "verbunden", die Karten standen auf dem letzten Wert, und auch
+    /// die Statistik verriet nichts, weil lange Abstaende aus ihr
+    /// herausgefiltert werden.
+    pub geraet_steht: bool,
+    /// Nach einem Beenden von Hand: keine Startautomatik, bis einmal
+    /// wirklich kein Strom mehr floss.
+    ///
+    /// Sonst legt die Automatik im selben Durchlauf sofort wieder los,
+    /// und die Aufzeichnung laesst sich nicht beenden, solange Strom
+    /// fliesst.
+    auto_start_gesperrt: bool,
+    /// Welcher Sollzustand zuletzt angewandt wurde.
+    ///
+    /// Getrennt von `awake_held`: wo das System nichts dergleichen
+    /// kennt, bleibt `awake_held` dauerhaft falsch. Haenge die
+    /// Entscheidung daran, wuerde bei jedem Durchlauf erneut
+    /// angefordert und gemeldet -- fuenfmal je Sekunde dieselbe
+    /// Warnung, und das Protokoll besteht aus nichts anderem mehr.
+    awake_angewandt: bool,
     pub sweep: Duration,
     pub runs_dir: PathBuf,
     /// Nur Messpunkte aufzeichnen, die sich geaendert haben.
@@ -477,6 +575,11 @@ impl AppState {
             cutoff_v: 0.90,
             cutoffs: vec![1.00, 0.90, 0.80],
             min_run_mah: 1.0,
+            keep_awake: true,
+            awake_held: false,
+            awake_angewandt: false,
+            geraet_steht: false,
+            auto_start_gesperrt: false,
             sweep: DEFAULT_SWEEP,
             runs_dir,
             only_on_change: true,
@@ -524,6 +627,7 @@ pub enum Command {
     SetAutoStop(u64),
     SetDecimalComma(bool),
     SetMinRun(f64),
+    SetKeepAwake(bool),
     /// Anderer Speicherort; gilt ab dem naechsten Lauf.
     SetRunsDir(PathBuf),
     ResetSlot(u8),
@@ -683,6 +787,15 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
         }
 
         // -- Ein Durchlauf ueber alle Schaechte --
+        //
+        // Den Wachzustand bei jedem Durchlauf nachfuehren statt an
+        // jeder Stelle, die einen Lauf startet oder beendet. Es gibt
+        // davon mehrere (Knopf, Automatik, Geraeteumschaltung,
+        // Programmende), und eine vergessene haette genau das zur
+        // Folge, was hier verhindert werden soll. Der Aufruf kostet
+        // nichts, solange sich nichts aendert.
+        wachzustand_nachfuehren(&state);
+
         let sweep_started = Instant::now();
         let (channels, sweep, cutoffs, only_on_change, record_idle, min_run_mah) = {
             let st = state.lock().unwrap();
@@ -728,6 +841,33 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
             .map(|c| c.last_roundtrip.as_secs_f64() * 1000.0)
             .unwrap_or(0.0);
 
+        // -- Wachhund: meldet das Geraet ueberhaupt noch etwas? --
+        //
+        // Byte-gleiche Pakete (eingefrorene Firmware, Selective
+        // Suspend ohne Fehlermeldung) laufen durch die
+        // Wiederholungserkennung und loesen nirgends etwas aus: kein
+        // Fehler, kein Abschluss, keine Abschaltautomatik. Die
+        // Oberflaeche sah dabei kerngesund aus, waehrend nichts mehr
+        // passierte.
+        {
+            let mut st = state.lock().unwrap();
+            let neuster = st.slots.iter().filter_map(|s| s.last_change).max();
+            let steht = st.run.is_some()
+                && neuster.is_some_and(|t| sweep_started.duration_since(t) >= STALE_AFTER);
+            if steht != st.geraet_steht {
+                st.geraet_steht = steht;
+                if steht {
+                    st.log(
+                        "Achtung: Das Gerät meldet seit über einer Minute keinen neuen \
+                         Wert. Aufzeichnung läuft weiter, es kommt aber nichts an."
+                            .to_string(),
+                    );
+                } else {
+                    st.log("Das Gerät meldet wieder neue Werte.".to_string());
+                }
+            }
+        }
+
         // -- Automatik, bevor die Messwerte verrechnet werden --
         //
         // Hier und nicht danach: der Start setzt die Schaechte zurueck,
@@ -735,14 +875,25 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
         // Atemzug wieder verworfen werden.
         {
             let any_active = readings.iter().any(|(_, m, _)| m.is_active());
-            let (auto_start, auto_stop_min, running) = {
-                let st = state.lock().unwrap();
-                (st.auto_start, st.auto_stop_min, st.run.is_some())
+            let (auto_start, auto_stop_min, running, gesperrt) = {
+                let mut st = state.lock().unwrap();
+                // Die Sperre faellt, sobald einmal wirklich nichts mehr
+                // floss -- dann ist der naechste Strom ein neuer
+                // Vorgang und nicht die Fortsetzung des beendeten.
+                if !any_active {
+                    st.auto_start_gesperrt = false;
+                }
+                (
+                    st.auto_start,
+                    st.auto_stop_min,
+                    st.run.is_some(),
+                    st.auto_start_gesperrt,
+                )
             };
 
             if any_active {
                 idle_since = None;
-                if auto_start && !running {
+                if auto_start && !running && !gesperrt {
                     start_run(&state, &mut writer, String::new(), true);
                 }
             } else if running && auto_stop_min > 0 {
@@ -849,7 +1000,15 @@ fn process_readings(
                 // Diese Sperre verhindert, dass der abklingende Reststrom
                 // nach dem Umschalten als neuer Durchgang gilt.
                 if slot.phase == Phase::Done && !slot.armed {
-                    continue;
+                    // Ein Richtungswechsel ist kein Reststrom, sondern
+                    // ein neuer Durchgang: nach dem Entladen laedt der
+                    // C4 EVO dieselbe Zelle oft gleich wieder auf. Den
+                    // duerfen wir nicht verschlucken, waehrend wir auf
+                    // Ruhe warten -- sonst fehlte der Anfang der
+                    // Ladekurve.
+                    if slot.discharging == m.is_discharging() {
+                        continue;
+                    }
                 }
 
                 // Wechselt die Richtung mitten im Durchgang -- etwa vom
@@ -930,8 +1089,9 @@ fn process_readings(
                         });
                         results_changed |= gezaehlt;
                     }
-                } else if !slot.armed {
-                    // Strom ist versiegt: naechster Lauf darf beginnen.
+                } else if !slot.armed && slot.darf_wieder_scharf(&m, at) {
+                    // Strom ist versiegt und bleibt es: der naechste
+                    // Durchgang darf beginnen.
                     slot.armed = true;
                 }
                 if m.voltage_v > 0.05 {
@@ -1079,6 +1239,41 @@ fn freie_kennung(base: &std::path::Path) -> String {
     format!("{stempel}_{}", Local::now().format("%f"))
 }
 
+/// Fordert an, dass der Rechner nicht einschlaeft, solange ein Lauf
+/// laeuft -- und gibt die Anforderung wieder frei, sobald keiner mehr
+/// laeuft.
+///
+/// Darf nur aus dem Messthread gerufen werden: Windows fuehrt die
+/// Anforderung je Thread (siehe power::wach_halten).
+#[cfg(not(target_arch = "wasm32"))]
+fn wachzustand_nachfuehren(state: &Arc<Mutex<AppState>>) {
+    let mut st = state.lock().unwrap();
+    let soll = st.keep_awake && st.run.is_some();
+    if soll == st.awake_angewandt {
+        return;
+    }
+    st.awake_angewandt = soll;
+    let geklappt = crate::power::wach_halten(soll);
+    if soll {
+        if geklappt {
+            st.log(format!(
+                "Der Rechner wird bis zum Ende der Aufzeichnung am Einschlafen {}",
+                "gehindert. Der Bildschirm darf ausgehen."
+            ));
+        } else {
+            // Nicht verschweigen: sonst verlaesst sich jemand darauf.
+            st.log(format!(
+                "Achtung: Der Rechner liess sich nicht am Einschlafen hindern. {}{}",
+                "Schläft er während der Aufzeichnung ein, wird nicht gezählt. ",
+                "Ruhezustand bitte von Hand abschalten."
+            ));
+        }
+    } else if st.awake_held {
+        st.log("Der Rechner darf wieder einschlafen.".to_string());
+    }
+    st.awake_held = soll && geklappt;
+}
+
 /// Legt einen neuen Lauf an.
 ///
 /// `automatic` steuert nur, was im Protokoll steht. Laeuft schon einer,
@@ -1174,7 +1369,16 @@ fn handle_command(
 ) {
     match cmd {
         Command::StartRun { note } => start_run(state, writer, note, false),
-        Command::StopRun => stop_run(state, writer, false),
+        Command::StopRun => {
+            stop_run(state, writer, false);
+            // Wer von Hand beendet, meint es. Ohne diese Sperre legte
+            // die Startautomatik im naechsten Durchlauf -- also nach
+            // 200 ms -- sofort einen neuen Lauf an, solange noch Strom
+            // floss: der Knopf stand wieder auf "beenden", im Ordner lag
+            // ein zweiter, fast leerer Lauf, und die Schaechte waren
+            // zurueckgesetzt.
+            state.lock().unwrap().auto_start_gesperrt = true;
+        }
         Command::SetCutoffs(list) => {
             let mut st = state.lock().unwrap();
             st.cutoffs = list;
@@ -1194,6 +1398,13 @@ fn handle_command(
         Command::SetMinRun(v) => {
             let mut st = state.lock().unwrap();
             st.min_run_mah = v.clamp(0.0, 100.0);
+        }
+        Command::SetKeepAwake(v) => {
+            state.lock().unwrap().keep_awake = v;
+            // Sofort wirksam, auch mitten in einem Lauf: wer das
+            // waehrend einer Entladung einschaltet, will nicht bis zum
+            // naechsten Durchlauf warten.
+            wachzustand_nachfuehren(state);
         }
         Command::SetRunsDir(dir) => {
             // Der laufende Durchgang schreibt in seinen Ordner weiter;
@@ -1627,6 +1838,47 @@ mod tests {
     }
 
     #[test]
+    fn die_schwellenwerte_rechnen_dieselbe_luecke_nicht_wieder_mit() {
+        // Der eigentliche Fallstrick an der Lueckenrechnung: `mah`
+        // laesst die Luecke aus, aber analysis::evaluate integriert
+        // noch einmal ueber dieselben Messpunkte. Stand dort die rohe
+        // Uhrzeit, kamen 0,2 A x 600 s = 33 mAh wieder herein -- im
+        // selben Bericht stand dann "1800 mAh" und darunter
+        // "bis 0,90 V: 1833 mAh, Gemessen". Die gezaehlte Zeitachse
+        // haelt beide Zahlen zusammen.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.2, -0.2, 100), t0);
+        s.integrate(&metrics_t(1.2, -0.2, 100), t0);
+        // Eine Viertelstunde echte Messung ...
+        s.integrate(&metrics_t(1.0, -0.2, 1000), t0 + Duration::from_secs(900));
+        // ... dann zehn Minuten Schlaf, in denen auch das Geraet stand
+        // (seine Laufzeit bleibt bei 1000) ...
+        s.integrate(&metrics_t(1.0, -0.2, 1000), t0 + Duration::from_secs(1500));
+        // ... und danach zehn Minuten, die beide mitgingen.
+        s.integrate(&metrics_t(0.90, -0.2, 1600), t0 + Duration::from_secs(2100));
+
+        // Gezaehlt wurden 1500 s, nicht 2100.
+        let gezaehlt = s.samples.last().unwrap().t_s;
+        assert!((gezaehlt - 1500.0).abs() < 0.5, "gezaehlte Achse: {gezaehlt}");
+        assert!((s.mah - 83.3).abs() < 0.5, "Zaehler: {}", s.mah);
+
+        // Die Auswertung laeuft ueber dieselben Messpunkte bis zur
+        // Schwelle, die der letzte Messpunkt genau trifft -- sie muss
+        // also auf dieselbe Ladung kommen wie der laufende Zaehler.
+        let aus = crate::analysis::evaluate(&s.samples, 0.90).expect("Schwelle wird getroffen");
+        assert!(
+            (aus.mah - s.mah).abs() < 0.5,
+            "Zaehler {} gegen Auswertung {}",
+            s.mah,
+            aus.mah
+        );
+        // Gegenprobe: ueber die rohe Uhrzeit waeren es 116,7 mAh
+        // gewesen, also 33 erfundene.
+        assert!(aus.mah < 90.0, "Luecke wieder mitgerechnet: {}", aus.mah);
+    }
+
+    #[test]
     fn eine_luecke_mit_stehendem_geraet_zaehlt_nicht() {
         // Der Rechner schlief zehn Minuten, das Geraet stand mit ihm:
         // seine Laufzeit blieb stehen. Wuerde hier weitergerechnet,
@@ -1659,6 +1911,42 @@ mod tests {
 
         assert!(s.mah > 0.0, "vier Sekunden gehoeren gezaehlt");
         assert_eq!(s.skipped_s, 0.0);
+    }
+
+    #[test]
+    fn die_sperre_oeffnet_sich_nicht_schon_im_naechsten_durchlauf() {
+        // Der eigentliche Fehler lag nicht in finish(), sondern darin,
+        // dass der naechste stromlose Messwert 200 ms spaeter sofort
+        // wieder scharf stellte -- mit eingelegter Zelle.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.inactive_since = Some(t0);
+        let mit_zelle = metrics_t(1.25, 0.0, 100);
+        assert!(mit_zelle.has_cell(), "Testannahme: Zelle steckt");
+
+        assert!(
+            !s.darf_wieder_scharf(&mit_zelle, t0 + Duration::from_millis(200)),
+            "200 ms Ruhe reichen nicht"
+        );
+        assert!(
+            !s.darf_wieder_scharf(&mit_zelle, t0 + Duration::from_secs(30)),
+            "auch 30 s noch nicht"
+        );
+        assert!(
+            s.darf_wieder_scharf(&mit_zelle, t0 + Duration::from_secs(60)),
+            "nach einer Minute Ruhe aber schon"
+        );
+    }
+
+    #[test]
+    fn eine_herausgenommene_zelle_gibt_den_schacht_sofort_frei() {
+        // Wer die Zelle wechselt, will nicht eine Minute warten.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.inactive_since = Some(t0);
+        let leer = metrics_t(0.0, 0.0, 0);
+        assert!(!leer.has_cell(), "Testannahme: Schacht ist leer");
+        assert!(s.darf_wieder_scharf(&leer, t0 + Duration::from_millis(200)));
     }
 
     #[test]

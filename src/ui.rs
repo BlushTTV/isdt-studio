@@ -357,6 +357,7 @@ impl App {
         sampler.send(Command::SetAutoStop(cfg.auto_stop_min));
         sampler.send(Command::SetDecimalComma(cfg.decimal_comma));
         sampler.send(Command::SetMinRun(cfg.min_run_mah));
+        sampler.send(Command::SetKeepAwake(cfg.keep_awake));
         for (i, l) in cfg.labels.iter().enumerate() {
             if !l.is_empty() {
                 sampler.send(Command::SetLabel {
@@ -866,6 +867,44 @@ impl App {
                             .color(ok_color())
                             .size(11.0),
                     );
+                    // Ein stehengebliebenes Geraet muss man sehen.
+                    // Vorher sah die Oberflaeche in genau diesem Fall
+                    // kerngesund aus: gruener Punkt, letzte Werte auf
+                    // den Karten, und die Zahl der Zeilen wuchs nicht
+                    // mehr.
+                    if st.geraet_steht {
+                        ui.label(
+                            RichText::new("· Gerät meldet nichts Neues")
+                                .color(bad_color())
+                                .size(11.0),
+                        )
+                        .on_hover_text(
+                            "Seit über einer Minute kommt kein neuer Messwert. Die \
+                             Aufzeichnung läuft weiter, es kommt aber nichts an — Kabel, \
+                             Gerät oder USB-Energiesparen prüfen.",
+                        );
+                    }
+                    // Sichtbar machen, dass der Rechner festgehalten
+                    // wird. Sonst wundert sich jemand, warum er nicht
+                    // mehr einschläft -- und wer sich darauf verlassen
+                    // will, soll es nachsehen können.
+                    if st.awake_held {
+                        ui.label(
+                            RichText::new("· bleibt wach")
+                                .color(ok_color())
+                                .size(11.0),
+                        )
+                        .on_hover_text(
+                            "Der Rechner wird bis zum Ende der Aufzeichnung am Einschlafen \
+                             gehindert. Der Bildschirm darf ausgehen.",
+                        );
+                    } else if st.keep_awake {
+                        ui.label(RichText::new("· schläft evtl. ein").color(bad_color()).size(11.0))
+                            .on_hover_text(
+                                "Der Rechner liess sich nicht am Einschlafen hindern. Schläft \
+                                 er ein, wird in der Zeit nicht gezählt.",
+                            );
+                    }
                 }
                 drop(st);
                 if let Some(s) = self.status.clone() {
@@ -1269,6 +1308,7 @@ impl App {
                             XAxis::Energy => [p.mwh, p.u_v],
                         })
                         .collect();
+                    let pts = ausduennen(pts);
                     pui.line(
                         Line::new(format!("{name} · U"), PlotPoints::from(pts))
                             .color(color)
@@ -1285,11 +1325,21 @@ impl App {
                             XAxis::Energy => [p.mwh, p.i_a],
                         })
                         .collect();
+                    let pts = ausduennen(pts);
                     pui.line(
                         Line::new(format!("{name} · I"), PlotPoints::from(pts))
                             .color(color)
                             .width(1.0)
-                            .style(egui_plot::LineStyle::dashed_dense()),
+                            // Durchgezogen, nicht gestrichelt: egui_plot
+                            // fasst eine Kurve nur dann spaltenweise auf
+                            // ein Pixel zusammen, wenn sie durchgezogen
+                            // ist. Gestrichelt ging jeder einzelne Punkt
+                            // an die Grafikkarte -- nach acht Stunden
+                            // gemessene 23 ms je Bild und 286 MB/s statt
+                            // 4,2 ms und 18 MB/s. Unterscheidbar bleiben
+                            // die Kurven ueber die Farbe und die
+                            // zweite Achse.
+                            .width(1.2),
                     );
                 }
             }
@@ -3616,6 +3666,7 @@ impl App {
         self.sampler.send(Command::SetAutoStop(c.auto_stop_min));
         self.sampler.send(Command::SetDecimalComma(c.decimal_comma));
         self.sampler.send(Command::SetMinRun(c.min_run_mah));
+        self.sampler.send(Command::SetKeepAwake(c.keep_awake));
     }
 
     fn setting_measurement(&mut self, ui: &mut Ui) {
@@ -3715,6 +3766,7 @@ impl App {
         let mut auto_stop = self.cfg.auto_stop_min;
 
         let mut min_run = self.cfg.min_run_mah;
+        let mut wach = self.cfg.keep_awake;
 
         Self::section(
             ui,
@@ -3791,6 +3843,37 @@ impl App {
                     .color(muted())
                     .size(11.0),
                 );
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.checkbox(
+                    &mut wach,
+                    "Rechner während einer Aufzeichnung nicht einschlafen lassen",
+                )
+                .on_hover_text(
+                    "Gilt nur, solange wirklich aufgezeichnet wird. Danach darf der Rechner \
+                     wieder von selbst einschlafen.",
+                );
+                ui.label(
+                    RichText::new(
+                        "Eine Entladung läuft Stunden, und in der Zeit kommt keine Eingabe \
+                         — Windows legt den Rechner dann nach den eingestellten Minuten \
+                         schlafen, und es wird nicht weitergezählt. Die Kurve endet mitten \
+                         in der Nacht, ohne dass etwas kaputt ist.",
+                    )
+                    .color(muted())
+                    .size(11.0),
+                );
+                ui.label(
+                    RichText::new(
+                        "Der Bildschirm darf trotzdem ausgehen — das allein stört die \
+                         Messung nie, weil im Hintergrund weitergezählt wird. Unter macOS \
+                         und Linux greift der Schalter nicht; dort muss der Ruhezustand von \
+                         Hand abgeschaltet werden. Das Protokoll sagt, was gilt.",
+                    )
+                    .color(muted())
+                    .size(11.0),
+                );
             },
         );
 
@@ -3805,6 +3888,10 @@ impl App {
         if (min_run - self.cfg.min_run_mah).abs() > f64::EPSILON {
             self.cfg.min_run_mah = min_run;
             self.sampler.send(Command::SetMinRun(min_run));
+        }
+        if wach != self.cfg.keep_awake {
+            self.cfg.keep_awake = wach;
+            self.sampler.send(Command::SetKeepAwake(wach));
         }
     }
 
@@ -4240,6 +4327,45 @@ fn describe_slots(model: &str, channels: u8) -> String {
 }
 
 /// Oeffnet einen Ordner im Dateimanager des jeweiligen Systems.
+/// Hoechstzahl der Punkte, die je Kurve ans Zeichnen gehen.
+///
+/// Bei rund 1200 Pixeln Fensterbreite liegen nach acht Stunden ohnehin
+/// zwei Dutzend Messpunkte auf jedem Pixel. Sichtbar ist das nicht --
+/// spuerbar schon: gemessen wuchs die Zeichenzeit streng linear mit der
+/// Punktzahl, und mit abgeschaltetem "nur bei Aenderung" (fuenf Punkte
+/// je Sekunde statt einem) waren es nach acht Stunden 124 ms je Bild.
+/// Bei zehn angeforderten Bildern je Sekunde reicht das nicht mehr: das
+/// Fenster reagiert nur noch achtmal je Sekunde, die Statuszeile
+/// aktualisiert sich entsprechend selten, und das sieht aus, als habe
+/// das Programm aufgehoert zu zaehlen. Gezaehlt wird dabei weiter --
+/// der Messthread haengt nicht am Zeichnen --, aber der Eindruck
+/// genuegt, um einer Messung nicht mehr zu trauen.
+const MAX_KURVENPUNKTE: usize = 2000;
+
+/// Duennt eine Punktliste gleichmaessig aus und nimmt den letzten Punkt
+/// immer mit.
+///
+/// Der letzte muss dabei sein, sonst bleibt die mitlaufende Kurve
+/// sichtbar hinter dem aktuellen Wert zurueck.
+fn ausduennen(pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    if pts.len() <= MAX_KURVENPUNKTE {
+        return pts;
+    }
+    // Einen Platz freihalten: der Schlusspunkt kommt gleich noch dazu,
+    // und ohne diesen Abzug waeren es 2001.
+    let schritt = pts.len().div_ceil(MAX_KURVENPUNKTE - 1);
+    let letzter = pts.len() - 1;
+    let mut out: Vec<[f64; 2]> = pts
+        .iter()
+        .step_by(schritt)
+        .copied()
+        .collect();
+    if letzter % schritt != 0 {
+        out.push(pts[letzter]);
+    }
+    out
+}
+
 /// Oeffnet den Ordner und sagt Bescheid, wenn das nicht ging.
 ///
 /// Der Rueckgabewert landete dreimal in `let _`: auf einem Linux ohne
@@ -4380,5 +4506,41 @@ mod achsen_tests {
     fn ladung_und_energie_bekommen_ihre_einheit() {
         assert_eq!(App::x_achse(XAxis::Capacity, 1832.6), "1833 mAh");
         assert_eq!(App::x_achse(XAxis::Energy, 250.0), "250 mWh");
+    }
+}
+
+
+#[cfg(test)]
+mod kurven_tests {
+    use super::*;
+
+    #[test]
+    fn kurze_kurven_bleiben_unveraendert() {
+        let pts: Vec<[f64; 2]> = (0..500).map(|i| [i as f64, 1.0]).collect();
+        assert_eq!(ausduennen(pts.clone()), pts);
+    }
+
+    #[test]
+    fn lange_kurven_werden_gedeckelt_und_behalten_das_ende() {
+        // Acht Stunden bei fuenf Punkten je Sekunde, ein Schacht.
+        let n = 144_000usize;
+        let pts: Vec<[f64; 2]> = (0..n).map(|i| [i as f64, 1.0]).collect();
+        let aus = ausduennen(pts);
+        assert!(aus.len() <= MAX_KURVENPUNKTE, "noch {} Punkte", aus.len());
+        assert_eq!(aus.first().unwrap()[0], 0.0, "Anfang fehlt");
+        assert_eq!(
+            aus.last().unwrap()[0],
+            (n - 1) as f64,
+            "der letzte Punkt muss dabei sein, sonst laeuft die Kurve nach"
+        );
+    }
+
+    #[test]
+    fn auch_knapp_ueber_der_grenze_bleibt_das_ende_erhalten() {
+        let n = MAX_KURVENPUNKTE + 1;
+        let pts: Vec<[f64; 2]> = (0..n).map(|i| [i as f64, 1.0]).collect();
+        let aus = ausduennen(pts);
+        assert!(aus.len() <= MAX_KURVENPUNKTE);
+        assert_eq!(aus.last().unwrap()[0], (n - 1) as f64);
     }
 }

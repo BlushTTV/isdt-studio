@@ -143,6 +143,23 @@ pub fn evaluate(samples: &[Sample], cutoff_v: f64) -> Option<CutoffResult> {
         return None;
     }
 
+    // Lag die Zelle schon beim ersten Messpunkt auf oder unter der
+    // Schwelle, gibt es nichts "bis zu dieser Schwelle" zu messen.
+    //
+    // Ohne diese Pruefung faellt der Lauf unten in den Zweig
+    // "endete auf oder unter dieser Schwelle" und bekommt die
+    // **ganze** Ladung zugeschrieben, als "Gemessen" gekennzeichnet.
+    // An einer echten Aufzeichnung: eine Zelle, die unter Last mit
+    // 1,178 V startet, lieferte fuer 1,20 V 50,7 mAh und fuer 1,10 V
+    // 1,5 mAh -- die hoehere Schwelle also das Vierunddreissigfache
+    // der niedrigeren. Das trifft schon die Voreinstellung 1,00 V,
+    // sobald eine halb leere Zelle unter Last darunter anfaengt; bei
+    // 641 mOhm und 0,2 A fallen allein am Innenwiderstand 0,13 V ab.
+    // Lieber keine Spalte als eine falsche: eine leere sieht man.
+    if pts[0].u_v <= cutoff_v {
+        return None;
+    }
+
     let mut mah = 0.0;
     let mut mwh = 0.0;
     let mut cum_mah = vec![0.0];
@@ -306,10 +323,55 @@ mod tests {
     #[test]
     fn integriert_konstante_spannung_exakt() {
         // 1 h bei 0,2 A = 200 mAh; bei 1,2 V sind das 240 mWh.
-        let r = evaluate(&flat(1.2, 3600), 1.20).expect("sollte auswertbar sein");
+        //
+        // Die Schwelle liegt knapp unter der Spannung, und am Ende
+        // steht ein Messpunkt, der sie genau trifft. Frueher stand
+        // hier die Schwelle 1,20 V auf einer Kurve, die durchgehend
+        // auf 1,20 V lag -- und der Lauf bekam die ganze Ladung
+        // zugeschrieben. Genau diese Rechnung ist der Fehler, den
+        // `eine_schwelle_oberhalb_der_startspannung_liefert_nichts`
+        // beschreibt: "bis 1,20 V" meint die Ladung, die floss,
+        // *waehrend* die Spannung darueber lag. Lag sie nie darueber,
+        // ist die Antwort keine Zahl. Die Rechenprobe selbst bleibt
+        // dieselbe: der Schlusspunkt kostet keine Zeit.
+        let mut pts = flat(1.2, 3600);
+        let ende = *pts.last().unwrap();
+        pts.push(Sample {
+            t_s: ende.t_s,
+            u_v: 1.19,
+            i_a: ende.i_a,
+        });
+        let r = evaluate(&pts, 1.19).expect("sollte auswertbar sein");
         assert!((r.mah - 200.0).abs() < 0.5, "mAh war {}", r.mah);
         assert!((r.mwh - 240.0).abs() < 0.6, "mWh war {}", r.mwh);
         assert!(!r.extrapolated);
+    }
+
+    #[test]
+    fn eine_schwelle_oberhalb_der_startspannung_liefert_nichts() {
+        // Echter Fall: eine halb leere Zelle faengt unter Last bei
+        // 1,178 V an. Frueher bekam die Spalte "bis 1,20 V" die ganze
+        // Laufladung, mit dem Vermerk "Gemessen".
+        let pts = ramp(1.178, 0.90, 600.0);
+        assert!(
+            evaluate(&pts, 1.20).is_none(),
+            "eine nie erreichte Schwelle darf keine Ladung ausweisen"
+        );
+
+        // Und die Reihe muss wieder monoton sein: je tiefer die
+        // Schwelle, desto mehr Ladung.
+        let tief = evaluate(&pts, 1.00).map(|r| r.mah).unwrap_or(0.0);
+        let tiefer = evaluate(&pts, 0.95).map(|r| r.mah).unwrap_or(0.0);
+        assert!(
+            tiefer >= tief,
+            "nicht monoton: 1,00 V -> {tief}, 0,95 V -> {tiefer}"
+        );
+    }
+
+    #[test]
+    fn eine_schwelle_genau_auf_der_startspannung_liefert_auch_nichts() {
+        let pts = ramp(1.20, 0.90, 600.0);
+        assert!(evaluate(&pts, 1.20).is_none(), "null Ladung, keine Zahl");
     }
 
     #[test]

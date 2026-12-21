@@ -536,7 +536,25 @@ pub fn run_overview(base: &Path) -> Vec<RunKurz> {
             match load_report(base, &id) {
                 Ok(r) => RunKurz {
                     schaechte: r.results.len(),
-                    mah_gesamt: r.results.iter().map(|x| x.mah).sum(),
+                    // Nur eine Richtung summieren. Vorher stand in der
+                    // Laufliste bei einem Lauf mit 1800 mAh Entladung
+                    // und 1900 mAh Ladung "3700 mAh" -- eine Zahl, die
+                    // nichts bedeutet. Entladen zaehlt vor, weil danach
+                    // gesucht wird; gab es keine Entladung, steht die
+                    // geladene Menge da.
+                    mah_gesamt: {
+                        let entladen: f64 = r
+                            .results
+                            .iter()
+                            .filter(|x| x.discharging)
+                            .map(|x| x.mah)
+                            .sum();
+                        if entladen > 0.0 {
+                            entladen
+                        } else {
+                            r.results.iter().map(|x| x.mah).sum()
+                        }
+                    },
                     notiz: r.note.clone(),
                     studio_version: r.studio_version.clone(),
                     vollstaendig: true,

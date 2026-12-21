@@ -154,6 +154,12 @@ pub struct Config {
     pub window_size: Option<[f32; 2]>,
     /// Ob das Fenster maximiert war.
     pub maximized: bool,
+    /// Ob der Rechner waehrend einer Aufzeichnung wach gehalten wird.
+    ///
+    /// Vorgabe an, und das mit Absicht: eine Entladung laeuft Stunden,
+    /// niemand sitzt daneben, und ein eingeschlafener Rechner zaehlt
+    /// nicht weiter. Wer das nicht will, schaltet es ab.
+    pub keep_awake: bool,
     /// Der selbst gewaehlte Ordner fuer die Messungen, leer fuer den
     /// Vorgabeort.
     ///
@@ -188,6 +194,7 @@ impl Default for Config {
             min_run_mah: 1.0,
             window_size: None,
             maximized: false,
+            keep_awake: true,
             runs_dir: String::new(),
         }
     }

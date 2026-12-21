@@ -110,14 +110,23 @@ pub fn slot_accepts(model: &str, slot: u8) -> Option<&'static str> {
 }
 
 /// Uebliche Schachtzahl je Modell, als Rueckfallwert.
-pub fn channels_for_model(model: &str) -> u8 {
+/// Die Schachtzahl, wenn das Modell bekannt ist.
+///
+/// Getrennt von `channels_for_model`, weil der Unterschied zwischen
+/// "bekannt: sechs" und "unbekannt, nehmen wir sechs an" fuer die
+/// Erkennung entscheidend ist.
+pub fn bekannte_schachtzahl(model: &str) -> Option<u8> {
     match model.to_ascii_uppercase().as_str() {
-        "C4EVO" => 6,
-        "C4" | "A4" | "N4" => 4,
-        "N8" | "Q8" => 8,
-        "N24" => 24,
-        _ => 6,
+        "C4EVO" => Some(6),
+        "C4" | "A4" | "N4" => Some(4),
+        "N8" | "Q8" => Some(8),
+        "N24" => Some(24),
+        _ => None,
     }
+}
+
+pub fn channels_for_model(model: &str) -> u8 {
+    bekannte_schachtzahl(model).unwrap_or(6)
 }
 
 /// Eine offene Verbindung zum Ladegeraet.
@@ -268,6 +277,24 @@ impl Charger {
     /// diese Funktion, wie viele aufeinanderfolgende Schaechte plausibel
     /// aussehen, und faellt sonst auf den Wert aus dem Modellnamen zurueck.
     pub fn detect_channel_count(&mut self, model: &str, max: u8) -> u8 {
+        // Steht das Modell in der Tabelle, gilt die Tabelle. Sie haengt
+        // nicht davon ab, ob das Geraet in genau diesem Augenblick
+        // antwortet.
+        //
+        // Die Abtastung unten bricht beim ersten Schacht ab, der nicht
+        // plausibel antwortet -- und direkt nach dem Wiederverbinden
+        // ist das keine Seltenheit: USB neu aufgezaehlt, erste Antwort
+        // noch wirr. Dann galten ploetzlich zwei Schaechte statt sechs,
+        // die hinteren vier wurden nie wieder abgefragt, ihre Kurven
+        // brachen ab, sie wurden nie "fertig" und bekamen kein
+        // Ergebnis -- waehrend die Oberflaeche weiter "verbunden"
+        // meldete. Genau so hoert eine Aufzeichnung unbemerkt auf zu
+        // zaehlen. Abgetastet wird darum nur noch, was die Tabelle
+        // nicht kennt.
+        if let Some(n) = bekannte_schachtzahl(model) {
+            return n;
+        }
+
         let mut count = 0u8;
         for ch in 0..max {
             match self.metrics(ch) {

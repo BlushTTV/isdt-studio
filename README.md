@@ -399,6 +399,36 @@ Reststrom als neuer Durchgang gewertet und das Ergebnis mit 0 mAh
 überschrieben. Umgekehrt gilt ein Durchgang erst nach **vier Sekunden** ohne
 Strom als beendet, damit ein kurzes Aussetzen nicht zwei Bruchstücke erzeugt.
 
+### Was passiert, wenn der Bildschirm ausgeht
+
+Zwei verschiedene Dinge, die leicht verwechselt werden.
+
+**Der Bildschirm allein stört nichts.** Gemessen wird in einem eigenen
+Thread, der nicht am Zeichnen hängt. Geht der Schirm aus oder liegt das
+Fenster hinter anderen, läuft die Aufzeichnung unverändert weiter und
+die Anzeige holt beim nächsten Bild auf.
+
+**Der Ruhezustand hört dagegen auf zu zählen.** Eine Entladung läuft
+Stunden, in der Zeit kommt keine Eingabe, und Windows legt den Rechner
+nach den eingestellten Minuten schlafen — mitten in der Messung. Die
+Software fordert deshalb an, dass das System wach bleibt, solange
+wirklich aufgezeichnet wird; der Bildschirm darf dabei ausgehen. In der
+Statuszeile steht dann „bleibt wach", und abschalten lässt es sich
+unter Einstellungen → Automatik. Unter macOS und Linux greift die
+Anforderung nicht — dort muss der Ruhezustand von Hand abgeschaltet
+werden, und das Protokoll sagt es.
+
+Schläft der Rechner trotzdem ein, wird die Lücke nicht einfach
+weitergerechnet: Die Software vergleicht die Laufzeit, die das Gerät
+selbst mitzählt, mit der eigenen Uhr. Lief das Gerät weiter, zählt die
+Lücke voll; stand es mit dem Rechner, zählt sie nicht. Beides steht im
+Protokoll.
+
+**Und wenn das Gerät selbst stehenbleibt**, etwa durch USB-Energiesparen,
+meldet die Statuszeile „Gerät meldet nichts Neues", sobald über eine
+Minute kein neuer Wert ankommt. Vorher sah die Oberfläche in genau
+diesem Fall kerngesund aus.
+
 ### Kleinere Befunde
 
 * **Schacht 5 und 6 nehmen keine AAA oder AA auf**, sondern nur große
@@ -438,7 +468,7 @@ Strom als beendet, damit ein kurzes Aussetzen nicht zwei Bruchstücke erzeugt.
 cargo test
 ```
 
-103 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
+111 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
 Integration samt Sperre gegen den Reststrom, der vollständige Lebenslauf eines
 Mitschnitts und das Einfangen von Unsinn in der Einstellungsdatei — bis hin zu
 einer Fenstergröße, die niemand mehr greifen könnte.
@@ -952,6 +982,35 @@ run and the result would be overwritten with 0 mAh. Conversely a run counts as
 finished only after **four seconds** without current, so that a brief pause
 does not produce two fragments.
 
+### What happens when the screen goes off
+
+Two different things that are easily confused.
+
+**The screen alone changes nothing.** Measuring runs in its own thread
+that does not depend on drawing. If the display turns off or the window
+sits behind others, recording continues unchanged and the display
+catches up on the next frame.
+
+**Sleep, however, stops the counting.** A discharge runs for hours, no
+input arrives, and Windows puts the machine to sleep after the
+configured minutes — in the middle of the measurement. The software
+therefore asks the system to stay awake while a recording is actually
+running; the screen may still turn off. The status bar then reads
+"bleibt wach", and it can be switched off under Settings → Automatik.
+On macOS and Linux the request has no effect — there sleep has to be
+disabled by hand, and the log says so.
+
+If the machine does fall asleep, the gap is not simply integrated over:
+the software compares the run timer the device keeps itself against its
+own clock. If the device kept running, the gap counts in full; if it
+stood still with the machine, it does not count. Either way it is in the
+log.
+
+**And if the device itself stalls**, for instance through USB power
+saving, the status bar reports "Gerät meldet nichts Neues" once no new
+value has arrived for over a minute. Before, the interface looked
+perfectly healthy in exactly that case.
+
 ### Smaller findings
 
 * **Slots 5 and 6 do not take AAA or AA**, only large round cells from 16650 to
@@ -991,7 +1050,7 @@ does not produce two fragments.
 cargo test
 ```
 
-103 tests, among them framing and samples against real captures from the device,
+111 tests, among them framing and samples against real captures from the device,
 the integration including the lock against residual current, the complete life
 cycle of a recording, and the catching of nonsense in the settings file — down
 to a window size nobody could grab any more.
