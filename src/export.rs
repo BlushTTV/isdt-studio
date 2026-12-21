@@ -50,6 +50,18 @@ pub struct SlotResult {
     /// Innenwiderstand am Ende des Laufs, wie ihn das Geraet meldet.
     #[serde(default)]
     pub resistance_mohm: u16,
+    /// Sekunden, die als Messluecke **nicht** mitgerechnet wurden --
+    /// das Geraet lief in der Zeit nicht.
+    ///
+    /// `serde(default)`, damit Laeufe von vor dieser Fassung weiter
+    /// lesbar bleiben: ein fehlendes Feld liesse sonst den ganzen
+    /// Bericht als beschaedigt gelten.
+    #[serde(default)]
+    pub skipped_s: f64,
+    /// Sekunden, die nach der Laufzeit des Geraets ergaenzt wurden --
+    /// die Uhr des Rechners stand, das Geraet lief weiter.
+    #[serde(default)]
+    pub caught_up_s: f64,
     pub cutoffs: Vec<CutoffResult>,
 }
 
@@ -333,6 +345,8 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
         "dev_kapazitaet_mah".into(),
         "dev_energie_mwh".into(),
         "widerstand_mohm".into(),
+        "luecke_s".into(),
+        "nachgetragen_s".into(),
     ];
     for c in &report.cutoffs {
         head.push(format!("mah_{c:.2}V"));
@@ -364,6 +378,8 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
             r.dev_capacity_mah.to_string(),
             r.dev_energy_mwh.to_string(),
             r.resistance_mohm.to_string(),
+            format!("{:.0}", r.skipped_s),
+            format!("{:.0}", r.caught_up_s),
         ];
         for c in &report.cutoffs {
             match r.cutoff(*c) {
@@ -848,6 +864,102 @@ mod loeschen_tests {
     }
 
     #[test]
+    fn kopfzeile_und_datenzeilen_haben_gleich_viele_spalten() {
+        // Zwei neue Spalten sind schnell an einer Stelle eingetragen
+        // und an der anderen vergessen. Faellt das nicht auf, stehen
+        // in der Tabellenkalkulation alle folgenden Werte unter der
+        // falschen Ueberschrift -- und niemand merkt es, weil die
+        // Zahlen fuer sich plausibel aussehen.
+        let basis = tempbasis("spalten");
+        for (komma, name) in [(false, "Punkt"), (true, "Komma")] {
+            let dir = basis.join(format!("lauf-{name}"));
+            fs::create_dir_all(&dir).unwrap();
+            let bericht = RunReport {
+                run_id: format!("lauf-{name}"),
+                note: "Notiz; mit Semikolon\nund Zeilenumbruch".into(),
+                started: String::new(),
+                device_model: String::new(),
+                device_name: String::new(),
+                app_version: String::new(),
+                studio_version: STUDIO_VERSION.to_string(),
+                cutoff_v: 0.9,
+                cutoffs: vec![1.00, 0.90, 0.80],
+                results: vec![SlotResult {
+                    slot: 0,
+                    label: "Varta;AAA \"gut\"".into(),
+                    discharging: true,
+                    u_start_v: 1.5,
+                    u_start_load_v: 1.4,
+                    u_end_v: 0.9,
+                    mah: 1832.6,
+                    mwh: 2100.0,
+                    runtime_s: 25637.0,
+                    samples: 9001,
+                    finished_at: String::new(),
+                    finish_reason: "Gerät beendete; den Durchgang".into(),
+                    chemistry: String::new(),
+                    size: "AAA".into(),
+                    resistance_mohm: 641,
+                    skipped_s: 1234.0,
+                    caught_up_s: 7.0,
+                    dev_capacity_mah: -1670,
+                    dev_energy_mwh: 0,
+                    cutoffs: Vec::new(),
+                }],
+            };
+            write_report(&dir, &bericht, komma).unwrap();
+            let csv = fs::read_to_string(dir.join("ergebnisse.csv")).unwrap();
+            let text = ohne_bom(&csv);
+            let mut zeilen = text.lines();
+            let kopf = csv_zerlegen(zeilen.next().expect("Kopfzeile"));
+            let mut gezaehlt = 0;
+            for zeile in zeilen {
+                if zeile.trim().is_empty() {
+                    continue;
+                }
+                let f = csv_zerlegen(zeile);
+                assert_eq!(
+                    f.len(),
+                    kopf.len(),
+                    "{name}: Kopfzeile hat {} Spalten, die Datenzeile {}",
+                    kopf.len(),
+                    f.len()
+                );
+                gezaehlt += 1;
+            }
+            assert!(gezaehlt > 0, "{name}: keine Datenzeile geprueft");
+            assert!(
+                kopf.iter().any(|k| k == "luecke_s"),
+                "{name}: die Spalte fuer die Messluecke fehlt"
+            );
+        }
+        let _ = fs::remove_dir_all(&basis);
+    }
+
+    #[test]
+    fn ein_lauf_von_vor_den_lueckenfeldern_bleibt_lesbar() {
+        // Die zwei neuen Felder duerfen alte Laeufe nicht unlesbar
+        // machen. Ohne `serde(default)` scheitert nicht nur das eine
+        // Feld, sondern der ganze Bericht gilt als beschaedigt und
+        // verschwindet aus der Uebersicht -- bei einem Nutzer waeren
+        // das seine gesammelten Messungen.
+        let json = r#"{"run_id":"2026-12-18_11-42-44","note":"","started":"",
+            "device_model":"C4EVO","device_name":"","app_version":"","studio_version":"",
+            "cutoff_v":0.9,"cutoffs":[0.9],"results":[
+              {"slot":0,"label":"GG","discharging":true,"u_start_v":1.52,
+               "u_start_load_v":1.39,"u_end_v":0.9,"mah":1832.6,"mwh":2100.0,
+               "runtime_s":25637.0,"samples":9001,"finished_at":"","finish_reason":"",
+               "chemistry":"","size":"AAA","dev_capacity_mah":-1670,
+               "dev_energie_mwh":0,"dev_energy_mwh":0,"resistance_mohm":641,"cutoffs":[]}
+            ]}"#;
+        let bericht: RunReport = serde_json::from_str(json).expect("alte Fassung lesbar");
+        let r = &bericht.results[0];
+        assert_eq!(r.label, "GG");
+        assert_eq!(r.skipped_s, 0.0, "ohne Angabe heisst: keine Luecke");
+        assert_eq!(r.caught_up_s, 0.0);
+    }
+
+    #[test]
     fn atomar_schreiben_ersetzt_und_laesst_nichts_liegen() {
         let basis = tempbasis("atomar");
         let ziel = basis.join("ergebnisse.json");
@@ -1055,6 +1167,8 @@ mod loeschen_tests {
                 chemistry: "Alkaline".into(),
                 size: "AAA".into(),
                 resistance_mohm: 0,
+                skipped_s: 0.0,
+                caught_up_s: 0.0,
                 dev_capacity_mah: 0,
                 dev_energy_mwh: 0,
                 cutoffs: Vec::new(),
@@ -1171,6 +1285,8 @@ mod loeschen_tests {
             chemistry: String::new(),
             size: String::new(),
             resistance_mohm: 0,
+            skipped_s: 0.0,
+            caught_up_s: 0.0,
             dev_capacity_mah: 0,
             dev_energy_mwh: 0,
             cutoffs: Vec::new(),
@@ -1263,6 +1379,8 @@ mod tests {
             dev_capacity_mah: 1180,
             dev_energy_mwh: 1399,
             resistance_mohm: 312,
+            skipped_s: 0.0,
+            caught_up_s: 0.0,
             cutoffs: vec![CutoffResult {
                 cutoff_v: 0.80,
                 mah: 1310.0,

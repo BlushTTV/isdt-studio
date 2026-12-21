@@ -2186,7 +2186,40 @@ impl App {
                         // Entladen mit Minus. Der Export bleibt beim
                         // Betrag, dort steht die Richtung in einer
                         // eigenen Spalte.
-                        ui.label(Self::mit_vorzeichen(r.mah, r.discharging));
+                        // Steckt eine Messluecke in der Zahl, muss man
+                        // das sehen, ohne erst die CSV zu oeffnen.
+                        //
+                        // Das Zeichen gehoert in *dieselbe* Zelle: Die
+                        // Tabelle ist ein Raster mit fester Spaltenzahl,
+                        // ein zusaetzliches Feld haette in genau den
+                        // betroffenen Zeilen alle folgenden Spalten um
+                        // eins verschoben -- die mWh waeren unter
+                        // "Laufzeit" gelandet.
+                        let luecke = {
+                            let mut sagen = Vec::new();
+                            if r.skipped_s >= 1.0 {
+                                sagen.push(format!(
+                                    "{:.0} s Messlücke nicht mitgerechnet — das Gerät lief in \
+                                     der Zeit nicht.",
+                                    r.skipped_s
+                                ));
+                            }
+                            if r.caught_up_s >= 1.0 {
+                                sagen.push(format!(
+                                    "{:.0} s nach der Laufzeit des Geräts ergänzt — die Uhr \
+                                     des Rechners stand.",
+                                    r.caught_up_s
+                                ));
+                            }
+                            sagen.join("\n")
+                        };
+                        let mah_text = Self::mit_vorzeichen(r.mah, r.discharging);
+                        if luecke.is_empty() {
+                            ui.label(mah_text);
+                        } else {
+                            ui.label(RichText::new(format!("⚠ {mah_text}")).color(warn_color()))
+                                .on_hover_text(&luecke);
+                        }
                         ui.label(Self::mit_vorzeichen(r.mwh, r.discharging));
                         ui.label(r.runtime_hms());
                         ui.label(if r.resistance_mohm > 0 {

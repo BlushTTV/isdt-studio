@@ -229,8 +229,22 @@ impl SlotState {
     /// Setzt alles zurueck, behaelt aber das Kuerzel.
     fn reset(&mut self) {
         let label = std::mem::take(&mut self.label);
+        // Die Leerlaufspannung gehoert zur Zelle, nicht zum Lauf, und
+        // ueberlebt deshalb den Neuanfang.
+        //
+        // Ohne sie war die Startspannung bei eingeschalteter
+        // Startautomatik wertlos: `start_run` setzt alle Schaechte
+        // zurueck, und der Lauf beginnt im selben Durchlauf, in dem der
+        // Strom bemerkt wurde. `begin()` fand dann keine
+        // Leerlaufspannung mehr vor und nahm ersatzweise die Spannung
+        // *unter Last* -- `start_spannung_v` und
+        // `start_spannung_last_v` standen also beide auf demselben
+        // Wert. Bei 641 mOhm und 0,2 A sind das 0,13 V Unterschied,
+        // und genau diese Spalte soll zeigen, wie frisch die Zelle war.
+        let leerlauf = self.last_idle_voltage;
         *self = Self::new(self.slot);
         self.label = label;
+        self.last_idle_voltage = leerlauf;
     }
 
     pub fn runtime_s(&self) -> f64 {
@@ -459,6 +473,13 @@ impl SlotState {
             dev_capacity_mah: self.dev_capacity_mah,
             dev_energy_mwh: self.dev_energy_mwh,
             resistance_mohm: m.map(|m| m.resistance_mohm).unwrap_or(0),
+            // Die Luecken gehoeren in die Datei, nicht nur ins
+            // Protokoll. Das Protokoll ist weg, sobald das Programm
+            // zugeht; die Zahl in ergebnisse.csv wird aber noch in
+            // Wochen angesehen -- und ob in einem Lauf zwanzig Minuten
+            // fehlen, entscheidet darueber, ob man ihr trauen kann.
+            skipped_s: self.skipped_s,
+            caught_up_s: self.caught_up_s,
             cutoffs: evaluate_all(&self.samples, cutoffs),
         });
         true
@@ -1996,6 +2017,31 @@ mod tests {
         let leer = metrics_t(0.0, 0.0, 0);
         assert!(!leer.has_cell(), "Testannahme: Schacht ist leer");
         assert!(s.darf_wieder_scharf(&leer, t0 + Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn die_leerlaufspannung_ueberlebt_den_neuanfang() {
+        // Genau der Ablauf bei eingeschalteter Startautomatik: Der
+        // Schacht hat die Leerlaufspannung gesehen, dann setzt
+        // start_run alle Schaechte zurueck, und im selben Durchlauf
+        // faengt der Lauf an.
+        let mut s = SlotState::new(0);
+        s.last_idle_voltage = 1.52;
+        s.reset();
+        assert_eq!(
+            s.last_idle_voltage, 1.52,
+            "die Leerlaufspannung gehoert zur Zelle, nicht zum Lauf"
+        );
+
+        // Unter Last liegt die Zelle tiefer -- und genau dieser
+        // Unterschied soll in der Datei stehen.
+        s.begin(&metrics_t(1.39, 0.2, 0), Instant::now());
+        assert_eq!(s.u_start_v, 1.52, "Startspannung ohne Last");
+        assert_eq!(s.u_start_load_v, 1.39, "Startspannung unter Last");
+        assert!(
+            (s.u_start_v - s.u_start_load_v).abs() > 0.1,
+            "vorher standen beide Spalten auf demselben Wert"
+        );
     }
 
     #[test]

@@ -299,6 +299,11 @@ fn messwert(r: &RohSchacht, u: f64, strom: f64, mah: f64, mwh: f64) -> Metrics {
 fn ergebnis(r: &RohSchacht, slot: &SlotState, letzter: [f64; 5]) -> SlotResult {
     let [t, u_ende, _, mah, mwh] = letzter;
     SlotResult {
+        // Die aufgezeichneten Laeufe haben keine Messluecken; waere
+        // eine darin, stuende sie in der Datei und muesste von dort
+        // kommen.
+        skipped_s: 0.0,
+        caught_up_s: 0.0,
         slot: r.schacht.saturating_sub(1),
         label: slot.label.clone(),
         discharging: true,

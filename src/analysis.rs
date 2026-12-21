@@ -573,6 +573,8 @@ mod zusammenfassung_tests {
             chemistry: String::new(),
             size: String::new(),
             resistance_mohm: 0,
+            skipped_s: 0.0,
+            caught_up_s: 0.0,
             dev_capacity_mah: 0,
             dev_energy_mwh: 0,
             cutoffs: Vec::new(),
