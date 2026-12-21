@@ -143,6 +143,20 @@ pub fn evaluate(samples: &[Sample], cutoff_v: f64) -> Option<CutoffResult> {
         return None;
     }
 
+    // Eine rueckwaerts laufende Zeitachse sind zwei Laeufe, die
+    // jemand aneinandergehaengt hat -- keine Kurve, die sich auswerten
+    // liesse. Ohne diese Pruefung kam dabei eine *negative* Laufzeit
+    // heraus, ausgewiesen als "Gemessen": der Schwellendurchgang lag
+    // dann vor dem Anfang. `trapezoid` faengt dt <= 0 ab, die Ladung
+    // blieb also richtig, die Zeit nicht.
+    //
+    // Gleiche Zeitstempel sind erlaubt und kommen vor: eine Luecke, in
+    // der das Geraet stromlos war, zaehlt keine Zeit, der naechste
+    // Messpunkt liegt also auf demselben Augenblick.
+    if pts.windows(2).any(|w| w[1].t_s < w[0].t_s) {
+        return None;
+    }
+
     // Lag die Zelle schon beim ersten Messpunkt auf oder unter der
     // Schwelle, gibt es nichts "bis zu dieser Schwelle" zu messen.
     //

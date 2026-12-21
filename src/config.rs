@@ -225,11 +225,21 @@ impl Config {
     /// glimpflich ausgehen statt die Oberflaeche unbrauchbar zu machen.
     pub fn repair(&mut self) {
         self.sweep_ms = self.sweep_ms.clamp(50, 5000);
-        self.cutoff_v = self.cutoff_v.clamp(0.1, 4.5);
+        // Auf zwei Stellen runden, denn mit zwei Stellen werden die
+        // Spalten auch benannt. Vorher konnten 0,9034 und 0,90
+        // nebeneinander bestehen -- die Entdopplung unten greift erst
+        // ab einem Millivolt Unterschied -- und `ergebnisse.csv` bekam
+        // zweimal die Spalte `mah_0.90V` mit verschiedenen Zahlen
+        // darunter. In einer Tabellenkalkulation ist das nicht mehr
+        // auseinanderzuhalten.
+        self.cutoff_v = (self.cutoff_v.clamp(0.1, 4.5) * 100.0).round() / 100.0;
         self.font_scale = self.font_scale.clamp(0.8, 2.0);
         self.auto_stop_min = self.auto_stop_min.min(600);
 
         self.cutoffs.retain(|c| (0.1..=4.5).contains(c));
+        for c in self.cutoffs.iter_mut() {
+            *c = (*c * 100.0).round() / 100.0;
+        }
         self.cutoffs
             .sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
         self.cutoffs.dedup_by(|a, b| (*a - *b).abs() < 0.001);

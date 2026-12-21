@@ -63,6 +63,36 @@ fn messpunkte(s: &SchachtRoh) -> Vec<Sample> {
 const SCHWELLEN: [f64; 3] = [1.00, 0.90, 0.80];
 
 #[test]
+fn eine_rueckwaerts_laufende_zeitachse_wird_abgelehnt() {
+    // Genau der Fall aus Schacht 2 des Mitschnitts, nachgestellt:
+    // zwei Laeufe hintereinander in einer Punktliste.
+    let zwei = vec![
+        Sample { t_s: 0.0, u_v: 1.30, i_a: 0.2 },
+        Sample { t_s: 17.0, u_v: 1.20, i_a: 0.2 },
+        // Hier faengt der zweite Lauf an.
+        Sample { t_s: 0.2, u_v: 1.28, i_a: 0.2 },
+        Sample { t_s: 900.0, u_v: 0.95, i_a: 0.2 },
+    ];
+    assert!(
+        evaluate(&zwei, 1.00).is_none(),
+        "zwei aneinandergehaengte Laeufe sind keine auswertbare Kurve"
+    );
+
+    // Gleiche Zeitstempel bleiben erlaubt -- die entstehen, wenn eine
+    // Luecke keine Zeit zaehlt, etwa weil das Geraet stromlos war.
+    let gleich = vec![
+        Sample { t_s: 0.0, u_v: 1.30, i_a: 0.2 },
+        Sample { t_s: 17.0, u_v: 1.20, i_a: 0.2 },
+        Sample { t_s: 17.0, u_v: 1.19, i_a: 0.2 },
+        Sample { t_s: 900.0, u_v: 0.95, i_a: 0.2 },
+    ];
+    assert!(
+        evaluate(&gleich, 1.00).is_some(),
+        "gleiche Zeitstempel sind in Ordnung und duerfen nicht stoeren"
+    );
+}
+
+#[test]
 fn der_echte_mitschnitt_ist_noch_lesbar() {
     let m = mitschnitt();
     assert_eq!(m.len(), 4, "vier Schaechte erwartet");
@@ -211,7 +241,21 @@ fn die_zahlen_des_echten_mitschnitts_stehen_fest() {
 /// richtig so -- die Zelle war beim Einlegen schon leer, das Geraet
 /// zaehlte sechs mAh. Bei Schacht 1 fehlt 0,80 V, weil der Lauf dort
 /// endete, bevor diese Schwelle in Reichweite kam.
+///
+/// **Schacht 2 liefert gar nichts**, und das ist kein Versehen: seine
+/// Kurve enthaelt zwei aneinandergehaengte Geraetelaeufe. Bei Punkt 41
+/// springt die Zeit von 17,0 s auf 0,2 s zurueck, weil der Schacht im
+/// selben Mitschnitt ein zweites Mal angefangen hat. Vorher kamen
+/// daraus 39,6 und 61,1 mAh -- Zahlen ueber zwei Laeufe hinweg, und
+/// fuer etliche Schwellen sogar eine negative Laufzeit, ausgewiesen
+/// als "Gemessen". Seit die Auswertung eine rueckwaerts laufende
+/// Zeitachse ablehnt, steht dort nichts mehr.
+///
+/// Damit bleibt eine Aufgabe offen, die mehr ist als eine Zahl: Die
+/// Kurven muessen je Lauf getrennt werden, statt alle Zeilen eines
+/// Schachts aneinanderzuhaengen. Bis dahin zeigt der Vergleich fuer
+/// einen solchen Schacht lieber nichts als etwas Falsches.
 const PLATZHALTER: &str = "S1 (1) 1.00V=990.2 0.90V=1763.8 0.80V=- | \
-                           S2 (2) 1.00V=39.6 0.90V=61.1 0.80V=- | \
+                           S2 (2) 1.00V=- 0.90V=- 0.80V=- | \
                            S3 (3) 1.00V=0.2 0.90V=- 0.80V=- | \
                            S4 (4) 1.00V=627.1 0.90V=682.9 0.80V=770.1";
