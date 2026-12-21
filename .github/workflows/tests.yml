@@ -33,6 +33,32 @@ jobs:
   tests:
     name: Tests auf ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    # Nur die macOS-Laeufe reihen sich hintereinander ein -- und zwar
+    # ueber beide Arbeitsablaeufe hinweg, weil der Gruppenname
+    # derselbe ist. Anlass: beim Veroeffentlichen von 0.5.0 wartete der
+    # macOS-Test 15 Minuten auf einen Laufrechner und wurde dann ohne
+    # einen einzigen ausgefuehrten Schritt abgebrochen; der ganze Lauf
+    # galt damit als gescheitert, obwohl kein Test gefallen war.
+    #
+    # Ob wir uns dabei wirklich selbst im Weg standen, ist nicht
+    # bewiesen: der macOS-Bau des Releases bekam zur selben Zeit sofort
+    # einen Laufrechner. Das spricht eher fuer GitHubs Zuteilung als
+    # fuer unsere Gleichzeitigkeit. Die Einreihung ist deshalb eine
+    # Vorsichtsmassnahme, keine Behebung -- sie schadet nicht, denn ein
+    # laufender Auftrag wird nie abgebrochen (cancel-in-progress:
+    # false), und sie greift, falls es doch an uns liegt.
+    #
+    # Ubuntu und Windows bekommen absichtlich je einen eigenen,
+    # einmaligen Gruppennamen: in einer Gruppe darf nur *ein* Auftrag
+    # warten, ein zweiter wartender wird abgebrochen. Mit der
+    # Demo-Veroeffentlichung gibt es auf Ubuntu drei Bewerber -- die
+    # duerfen sich nicht gegenseitig verdraengen.
+    concurrency:
+      group: >-
+        ${{ matrix.os == 'macos-latest'
+            && 'macos-laufrechner'
+            || format('ohne-warteschlange-{0}-{1}', matrix.os, github.run_id) }}
+      cancel-in-progress: false
     strategy:
       # Nicht abbrechen, wenn ein System faellt: gerade der
       # Unterschied zwischen den Systemen ist die Auskunft.

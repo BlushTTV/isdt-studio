@@ -70,6 +70,17 @@ jobs:
     needs: auswahl
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # Dieselbe Gruppe wie in tests.yml: der macOS-Bau und der
+    # macOS-Test reihen sich hintereinander ein statt gleichzeitig um
+    # einen Laufrechner zu bitten. Die Begruendung steht ausfuehrlich
+    # in tests.yml. Ein laufender Bau wird dabei nie abgebrochen, und
+    # die anderen Plattformen warten weiterhin auf niemanden.
+    concurrency:
+      group: >-
+        ${{ matrix.os == 'macos-latest'
+            && 'macos-laufrechner'
+            || format('ohne-warteschlange-{0}-{1}', matrix.os, github.run_id) }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
