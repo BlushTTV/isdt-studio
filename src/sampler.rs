@@ -382,7 +382,22 @@ impl SlotState {
 
     fn geraetezeit(&self, m: &Metrics) -> Geraetezeit {
         match self.last_dev_time_s {
-            Some(vorher) if vorher > 0 && m.device_time_s > 0 => {
+            // Absichtlich ohne die Bedingung `m.device_time_s > 0`:
+            // Ein Geraet, das gerade neu gestartet ist, meldet genau
+            // null Sekunden Laufzeit. Mit jener Bedingung fiel dieser
+            // Fall durch und galt als "meldet keine Laufzeit" -- dann
+            // blieb nur die Uhr, und die volle Luecke wurde mitsamt
+            // Ladung gezaehlt. Beim Kabeltest am 21.12.2026 waren das
+            // 26,3 Sekunden und 6,17 mAh, die nie geflossen sind: Das
+            // Geraet haengt mit seiner Stromversorgung am selben Kabel,
+            // war also stromlos. Dabei ist eine Laufzeit von null nach
+            // einem Ruecksprung der deutlichste denkbare Beweis, dass
+            // seither nichts floss.
+            //
+            // Meldet ein Geraet ueberhaupt keine Laufzeit, bleibt auch
+            // `vorher` dauerhaft null -- dieser Zweig greift dann gar
+            // nicht erst, und es bleibt bei `Unbekannt`.
+            Some(vorher) if vorher > 0 => {
                 if m.device_time_s >= vorher {
                     Geraetezeit::Gewachsen(f64::from(m.device_time_s - vorher))
                 } else {
@@ -1834,6 +1849,40 @@ mod tests {
             s.luecken_hinweis().is_empty(),
             "zweiter Durchgang warnt zu Unrecht: {}",
             s.luecken_hinweis()
+        );
+    }
+
+    #[test]
+    fn ein_stromloses_geraet_bekommt_die_luecke_nicht_gutgeschrieben() {
+        // Nachgestellt aus einer echten Messung: Kabel gezogen,
+        // 26,3 Sekunden spaeter wieder dran. Das Geraet war stromlos
+        // und faengt bei null an. Vorher zaehlte es 629 Sekunden.
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.412, 1.111, 606), t0);
+        s.integrate(&metrics_t(1.412, 1.111, 629), t0 + Duration::from_millis(22_431));
+        let vor_der_luecke = s.mah;
+
+        // Wiederverbunden: Geraetelaufzeit zurueck auf null.
+        s.integrate(
+            &metrics_t(1.382, 0.579, 0),
+            t0 + Duration::from_millis(48_717),
+        );
+
+        assert!(
+            (s.mah - vor_der_luecke).abs() < 1e-9,
+            "die Luecke hat {:.3} mAh gutgeschrieben, die nie geflossen sind",
+            s.mah - vor_der_luecke
+        );
+        assert!(
+            s.skipped_s > 25.0,
+            "die uebersprungene Zeit muss festgehalten werden, war {:.1} s",
+            s.skipped_s
+        );
+        assert!(
+            s.samples.last().unwrap().t_s <= 22.5,
+            "die gezaehlte Zeit darf nicht ueber die Luecke springen, war {:.1} s",
+            s.samples.last().unwrap().t_s
         );
     }
 

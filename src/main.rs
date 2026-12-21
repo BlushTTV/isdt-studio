@@ -21,6 +21,9 @@
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 mod analysis;
+/// Pruefungen gegen einen echten Mitschnitt; enthaelt nur Tests.
+#[cfg(test)]
+mod pruefungen;
 mod config;
 /// Nur im Browser: spielt einen aufgezeichneten Lauf ab.
 #[cfg(target_arch = "wasm32")]
