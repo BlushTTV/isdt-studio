@@ -6,6 +6,8 @@
 //! * `ergebnisse.csv`  -- Endergebnisse je Schacht, inklusive der Schwellen
 //! * `ergebnisse.json` -- dasselbe strukturiert, mit den Begruendungstexten
 //!
+//! Dazu kommt je Durchgang eine `messreihe_…csv`, siehe `messreihe`.
+//!
 //! Trennzeichen ist `;`, Dezimaltrennzeichen `.`. Das importiert Excel mit
 //! deutschen Einstellungen ohne Nachfrage.
 
@@ -19,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::analysis::CutoffResult;
 
 /// Eingefrorenes Endergebnis eines Schachts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SlotResult {
     pub slot: u8,
     pub label: String,
@@ -62,7 +64,19 @@ pub struct SlotResult {
     /// die Uhr des Rechners stand, das Geraet lief weiter.
     #[serde(default)]
     pub caught_up_s: f64,
+    /// Wann der Durchgang begann, mit Zonenversatz. Leer bei Laeufen
+    /// von vor dieser Angabe.
+    #[serde(default)]
+    pub begonnen: String,
     pub cutoffs: Vec<CutoffResult>,
+    /// Die Messreihe, ein Punkt je zehn Sekunden.
+    ///
+    /// Haengt am Ergebnis, damit sie jeden Weg mitgeht, den das
+    /// Ergebnis nimmt. Nicht im JSON: dafuer gibt es die eigene CSV.
+    /// Nach dem Laden eines gespeicherten Laufs ist sie leer. `Arc`,
+    /// weil die Oberflaeche die Ergebnisse je Bild kopiert.
+    #[serde(skip)]
+    pub reihe: std::sync::Arc<Vec<crate::messreihe::Messpunkt>>,
 }
 
 fn wahr() -> bool {
@@ -321,13 +335,28 @@ pub struct RunReport {
     pub results: Vec<SlotResult>,
 }
 
-/// Schreibt `ergebnisse.json` und `ergebnisse.csv`.
+/// Schreibt `ergebnisse.json`, `ergebnisse.csv` und die Messreihen.
 pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
     fs::create_dir_all(dir)?;
 
     let json = serde_json::to_string_pretty(report).context("JSON liess sich nicht bauen")?;
     schreibe_atomar(&dir.join("ergebnisse.json"), json.as_bytes())
         .context("ergebnisse.json liess sich nicht schreiben")?;
+
+    // Ein Fehler hier haelt die Ergebnisse nicht auf -- die sind
+    // wichtiger. Gemeldet wird er am Ende trotzdem.
+    let mut reihenfehler = None;
+    let reihen: Vec<String> = report
+        .results
+        .iter()
+        .map(|r| match crate::messreihe::schreiben(dir, r, comma) {
+            Ok(name) => name.unwrap_or_default(),
+            Err(e) => {
+                reihenfehler.get_or_insert(e);
+                String::new()
+            }
+        })
+        .collect();
 
     let mut head: Vec<String> = vec![
         "kuerzel".into(),
@@ -353,6 +382,8 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
         head.push(format!("mwh_{c:.2}V"));
         head.push(format!("geschaetzt_{c:.2}V"));
     }
+    // Ganz hinten, damit sich in vorhandenen Tabellen nichts verschiebt.
+    head.push("messreihe".into());
 
     let mut out = String::new();
     if comma {
@@ -361,7 +392,7 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
     out.push_str(&head.join(";"));
     out.push('\n');
 
-    for r in &report.results {
+    for (r, reihe) in report.results.iter().zip(reihen) {
         let mut row = vec![
             r.label.clone(),
             (r.slot + 1).to_string(),
@@ -395,13 +426,17 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
                 }
             }
         }
+        row.push(reihe);
         out.push_str(&join_row(&row, comma, ERGEBNIS_TEXT));
         out.push('\n');
     }
 
     schreibe_atomar(&dir.join("ergebnisse.csv"), out.as_bytes())
         .context("ergebnisse.csv liess sich nicht schreiben")?;
-    Ok(())
+    match reihenfehler {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 /// Listet die gespeicherten Laeufe, neueste zuerst.
@@ -902,6 +937,8 @@ mod loeschen_tests {
                     resistance_mohm: 641,
                     skipped_s: 1234.0,
                     caught_up_s: 7.0,
+                    begonnen: String::new(),
+                    reihe: Default::default(),
                     dev_capacity_mah: -1670,
                     dev_energy_mwh: 0,
                     cutoffs: Vec::new(),
@@ -1169,6 +1206,8 @@ mod loeschen_tests {
                 resistance_mohm: 0,
                 skipped_s: 0.0,
                 caught_up_s: 0.0,
+                begonnen: String::new(),
+                reihe: Default::default(),
                 dev_capacity_mah: 0,
                 dev_energy_mwh: 0,
                 cutoffs: Vec::new(),
@@ -1287,6 +1326,8 @@ mod loeschen_tests {
             resistance_mohm: 0,
             skipped_s: 0.0,
             caught_up_s: 0.0,
+            begonnen: String::new(),
+            reihe: Default::default(),
             dev_capacity_mah: 0,
             dev_energy_mwh: 0,
             cutoffs: Vec::new(),
@@ -1381,6 +1422,8 @@ mod tests {
             resistance_mohm: 312,
             skipped_s: 0.0,
             caught_up_s: 0.0,
+            begonnen: String::new(),
+            reihe: Default::default(),
             cutoffs: vec![CutoffResult {
                 cutoff_v: 0.80,
                 mah: 1310.0,

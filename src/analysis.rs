@@ -575,6 +575,8 @@ mod zusammenfassung_tests {
             resistance_mohm: 0,
             skipped_s: 0.0,
             caught_up_s: 0.0,
+            begonnen: String::new(),
+            reihe: Default::default(),
             dev_capacity_mah: 0,
             dev_energy_mwh: 0,
             cutoffs: Vec::new(),

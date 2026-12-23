@@ -304,6 +304,8 @@ fn ergebnis(r: &RohSchacht, slot: &SlotState, letzter: [f64; 5]) -> SlotResult {
         // kommen.
         skipped_s: 0.0,
         caught_up_s: 0.0,
+        begonnen: String::new(),
+        reihe: Default::default(),
         slot: r.schacht.saturating_sub(1),
         label: slot.label.clone(),
         discharging: true,

@@ -30,6 +30,7 @@ mod config;
 mod demo;
 mod device;
 mod export;
+mod messreihe;
 mod model;
 /// Haelt den Rechner waehrend einer Aufzeichnung wach. Im Browser
 /// gibt es nichts einzuschlafen.

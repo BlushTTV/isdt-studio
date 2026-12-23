@@ -156,11 +156,20 @@ nicht mehr gibt, wäre ein Fenster, das niemand mehr sieht.
 | macOS | `~/Library/Application Support/isdt-studio/laeufe` |
 | Linux | `~/.local/share/isdt-studio/laeufe` |
 
-Je Lauf ein Ordner mit drei Dateien:
+Je Lauf ein Ordner mit diesen Dateien:
 
 * **`messwerte.csv`** — jeder aufgezeichnete Messpunkt
 * **`ergebnisse.csv`** — Endergebnisse je Schacht, inklusive der Schwellen
 * **`ergebnisse.json`** — dasselbe strukturiert, mit den Begründungstexten
+* **`messreihe_<Kürzel>_Schacht<n>_<Datum>_<Uhrzeit>.csv`** — je Durchgang eine:
+  Zeit in s, Spannung, Strom, Leistung, mAh, mWh und Temperatur, dazu mAh und
+  mWh nach dem Zähler des Geräts (`dev_…`), Innenwiderstand und
+  Innentemperatur, ein Messpunkt alle zehn Sekunden
+
+Die Messreihen brauchen **keine laufende Aufzeichnung**: *Ergebnisse woanders
+speichern …* legt sie neben die beiden Ergebnisdateien. Bei Läufen aus älteren
+Fassungen erzeugt *Vergleich → Messreihen erzeugen* sie nachträglich aus
+`messwerte.csv`.
 
 In `ergebnisse.json` steht neben der Firmware des Ladegeräts (`app_version`)
 auch die Fassung des Programms, die den Lauf geschrieben hat
@@ -468,7 +477,7 @@ diesem Fall kerngesund aus.
 cargo test
 ```
 
-125 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
+133 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
 Integration samt Sperre gegen den Reststrom, der vollständige Lebenslauf eines
 Mitschnitts und das Einfangen von Unsinn in der Einstellungsdatei — bis hin zu
 einer Fenstergröße, die niemand mehr greifen könnte.
@@ -744,11 +753,19 @@ would be a window nobody can see.
 | macOS | `~/Library/Application Support/isdt-studio/laeufe` |
 | Linux | `~/.local/share/isdt-studio/laeufe` |
 
-One folder per run, holding three files:
+One folder per run, holding these files:
 
 * **`messwerte.csv`** — every recorded sample
 * **`ergebnisse.csv`** — final results per slot, thresholds included
 * **`ergebnisse.json`** — the same, structured, with the explanatory texts
+* **`messreihe_<label>_Schacht<n>_<date>_<time>.csv`** — one per pass: time in
+  s, voltage, current, power, mAh, mWh and temperature, plus mAh and mWh as
+  counted by the charger itself (`dev_…`), internal resistance and internal
+  temperature, one sample every ten seconds
+
+These series need **no running recording**: *Ergebnisse woanders speichern …*
+(export results) puts them next to the two result files. For runs from older
+versions, *Vergleich → Messreihen erzeugen* builds them from `messwerte.csv`.
 
 Besides the charger's firmware (`app_version`), `ergebnisse.json` also records
 the version of the program that wrote the run (`studio_version`), so you can
@@ -1050,7 +1067,7 @@ perfectly healthy in exactly that case.
 cargo test
 ```
 
-125 tests, among them framing and samples against real captures from the device,
+133 tests, among them framing and samples against real captures from the device,
 the integration including the lock against residual current, the complete life
 cycle of a recording, and the catching of nonsense in the settings file — down
 to a window size nobody could grab any more.

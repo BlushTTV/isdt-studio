@@ -2445,7 +2445,8 @@ impl App {
         };
         self.status = match export::write_report(&dir, &report, self.cfg.decimal_comma) {
             Ok(()) => Some(format!(
-                "Ergebnisse nach {} geschrieben",
+                "Ergebnisse und {} Messreihen nach {} geschrieben",
+                results.iter().filter(|r| !r.reihe.is_empty()).count(),
                 export::pfad_kurz(&dir)
             )),
             Err(e) => Some(format!("Speichern schlug fehl: {e}")),
@@ -2521,7 +2522,8 @@ impl App {
         egui::ScrollArea::vertical()
             .id_salt("runlist")
             .auto_shrink([false, false])
-            .max_height(ui.available_height() - 34.0)
+            // Darunter stehen zwei Knopfzeilen, im Fingermodus hoehere.
+            .max_height(ui.available_height() - tw(64.0, 116.0))
             .show(ui, |ui| {
                 if self.run_list.is_empty() {
                     ui.add_space(8.0);
@@ -2631,9 +2633,41 @@ impl App {
                 ordner_zeigen(&mut self.status, &self.runs_dir);
             }
         });
+        if ui
+            .add_enabled(
+                !self.selected_runs.is_empty(),
+                egui::Button::new(RichText::new("Messreihen erzeugen").size(11.0)),
+            )
+            .on_hover_text(
+                "Für die angehakten Läufe: je Durchgang eine CSV mit einem Messpunkt \
+                 alle zehn Sekunden, abgelegt im Ordner des Laufs. Nötig nur bei \
+                 Läufen aus älteren Fassungen, neue haben sie schon.",
+            )
+            .clicked()
+        {
+            self.messreihen_nachtragen();
+        }
 
         if toggled {
             self.reload_comparison();
+        }
+    }
+
+    fn messreihen_nachtragen(&mut self) {
+        // Der laufende Lauf bekommt seine Reihen von selbst.
+        let laeufe = self.ohne_aktiven(self.selected_runs.clone());
+        let mut geschrieben = 0;
+        let mut fehler = Vec::new();
+        for id in &laeufe {
+            match crate::messreihe::nachtragen(&self.runs_dir, id, self.cfg.decimal_comma) {
+                Ok(0) => fehler.push(format!("{id}: keine passenden Messwerte")),
+                Ok(n) => geschrieben += n,
+                Err(e) => fehler.push(format!("{id}: {e}")),
+            }
+        }
+        self.status = Some(format!("{geschrieben} Messreihen geschrieben"));
+        if !fehler.is_empty() {
+            self.compare_error = Some(fehler.join("\n"));
         }
     }
 
@@ -2893,8 +2927,9 @@ impl App {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(
-                    "Geändert werden ergebnisse.json und ergebnisse.csv. Die \
-                     Messwerte selbst bleiben unberührt.",
+                    "Geändert werden ergebnisse.json, ergebnisse.csv und die \
+                     Dateinamen der Messreihen. Die Messwerte selbst bleiben \
+                     unberührt.",
                 )
                 .color(muted())
                 .size(11.0),

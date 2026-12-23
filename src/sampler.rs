@@ -187,6 +187,11 @@ pub struct SlotState {
     pub caught_up_s: f64,
     /// Ob der laufende Durchgang eine Entladung ist.
     pub discharging: bool,
+    /// Die Messreihe des laufenden Durchgangs. Laeuft immer mit, auch
+    /// ohne Aufzeichnung: beim Export von Hand soll sie dabei sein.
+    reihe: crate::messreihe::Sammler,
+    /// Wann der laufende Durchgang begann.
+    begonnen: String,
 
     t0: Option<Instant>,
     /// Seit wann kein Strom mehr fliesst; `None`, solange welcher fliesst.
@@ -219,6 +224,8 @@ impl SlotState {
             skipped_s: 0.0,
             caught_up_s: 0.0,
             discharging: false,
+            reihe: Default::default(),
+            begonnen: String::new(),
             t0: None,
             inactive_since: None,
             last_change: None,
@@ -255,6 +262,8 @@ impl SlotState {
         self.phase = Phase::Running;
         self.samples.clear();
         self.curve.clear();
+        self.reihe = Default::default();
+        self.begonnen = Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string();
         self.mah = 0.0;
         self.mwh = 0.0;
         self.t0 = Some(now);
@@ -362,6 +371,19 @@ impl SlotState {
             i_a: new.i_a,
             mah: self.mah,
             mwh: self.mwh,
+        });
+
+        self.reihe.nimm(crate::messreihe::Messpunkt {
+            t_s: new.t_s,
+            u_v: new.u_v,
+            i_a: new.i_a,
+            mah: self.mah,
+            mwh: self.mwh,
+            temp_c: f64::from(m.temperature_c),
+            dev_mah: f64::from(m.capacity_raw),
+            dev_mwh: f64::from(m.energy_mwh),
+            ri_mohm: f64::from(m.resistance_mohm),
+            innen_c: f64::from(m.internal_temperature_c),
         });
 
         self.last_dev_time_s = Some(m.device_time_s);
@@ -480,6 +502,8 @@ impl SlotState {
             // fehlen, entscheidet darueber, ob man ihr trauen kann.
             skipped_s: self.skipped_s,
             caught_up_s: self.caught_up_s,
+            begonnen: self.begonnen.clone(),
+            reihe: std::sync::Arc::new(self.reihe.fertig()),
             cutoffs: evaluate_all(&self.samples, cutoffs),
         });
         true
@@ -1187,6 +1211,14 @@ fn process_readings(
     }
 
     if results_changed {
+        // Zu einem fertigen Ergebnis gehoeren seine Messwerte
+        // vollstaendig auf die Platte. Bei zwei echten Laeufen vom
+        // 18. und 19.12.2026 fehlten in messwerte.csv die letzten
+        // Sekunden, weil sie beim Schliessen des Programms noch im
+        // Puffer standen.
+        if let Some(w) = writer.as_mut() {
+            let _ = w.flush();
+        }
         save_report(state, writer);
     }
 }
@@ -1246,7 +1278,12 @@ fn save_report(state: &Arc<Mutex<AppState>>, writer: &Option<RunWriter>) {
     let dir = w.dir.clone();
     let comma = st.decimal_comma;
     drop(st);
-    let _ = crate::export::write_report(&dir, &report, comma);
+    if let Err(e) = crate::export::write_report(&dir, &report, comma) {
+        state
+            .lock()
+            .unwrap()
+            .log(format!("Achtung: Ergebnisse unvollständig gespeichert — {e}"));
+    }
 }
 
 /// Eine Laufkennung, unter der noch nichts liegt.
@@ -2017,6 +2054,90 @@ mod tests {
         let leer = metrics_t(0.0, 0.0, 0);
         assert!(!leer.has_cell(), "Testannahme: Schacht ist leer");
         assert!(s.darf_wieder_scharf(&leer, t0 + Duration::from_millis(200)));
+    }
+
+    /// Der uebliche Ablauf ohne Aufzeichnung: Zelle einlegen, Programm
+    /// am Geraet starten, fertig werden lassen, Ergebnisse speichern.
+    #[test]
+    fn ohne_aufzeichnung_landet_die_ganze_kurve_beim_ergebnis() {
+        let dir = temp_dir("ohne-aufzeichnung");
+        let mut st = AppState::new(dir.clone());
+        st.slots = vec![SlotState::new(0), SlotState::new(1)];
+        st.slots[0].label = "GG".into();
+        let state = Arc::new(Mutex::new(st));
+        let mut writer = None;
+        let t0 = Instant::now();
+        let mut messe = |u: f64, i: f64, s: u32| {
+            let mut m = metrics_t(u, i, s + 1);
+            m.channel = 0;
+            // Damit sich jeder Messwert vom vorigen unterscheidet.
+            m.capacity_raw = s as i32;
+            process_readings(
+                &state,
+                &mut writer,
+                vec![(0, m, t0 + Duration::from_secs(u64::from(s)))],
+                &[1.00, 0.90],
+                true,
+                false,
+                1.0,
+            );
+        };
+        for s in 0..=600 {
+            messe(1.40 - f64::from(s) * 0.0008, -0.2, s);
+        }
+        for s in 601..=606 {
+            messe(1.10, 0.0, s);
+        }
+        assert!(writer.is_none(), "es lief keine Aufzeichnung");
+
+        let st = state.lock().unwrap();
+        assert!(st.run.is_none());
+        let results = st.slots[0].results.clone();
+        assert_eq!(results.len(), 1);
+        let bericht = RunReport {
+            run_id: String::new(),
+            note: String::new(),
+            started: String::new(),
+            device_model: String::new(),
+            device_name: String::new(),
+            app_version: String::new(),
+            studio_version: String::new(),
+            cutoff_v: 0.9,
+            cutoffs: vec![1.00, 0.90],
+            results,
+        };
+        crate::export::write_report(&dir, &bericht, false).unwrap();
+        let name = crate::messreihe::dateiname(&bericht.results[0]).unwrap();
+        assert!(name.starts_with("messreihe_GG_Schacht1_"), "{name}");
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(text.lines().count(), 1 + 61, "0 bis 600 s in Zehnerschritten");
+        assert!(text.lines().nth(1).unwrap().starts_with("0.0;1.400;0.200;"));
+        assert!(text.lines().last().unwrap().starts_with("600.0;0.920;0.200;"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn die_messreihe_entsteht_auch_ohne_aufzeichnung() {
+        let mut s = SlotState::new(0);
+        let t0 = Instant::now();
+        s.begin(&metrics_t(1.39, 0.2, 1), t0);
+        for i in 0..=35u32 {
+            s.integrate(
+                &metrics_t(1.39, 0.2, i + 1),
+                t0 + Duration::from_secs(u64::from(i)),
+            );
+        }
+        assert!(s.finish("Test".into(), &[0.90], 0.0));
+        let r = s.last_result().unwrap();
+        let t: Vec<f64> = r.reihe.iter().map(|p| p.t_s).collect();
+        assert_eq!(t, [0.0, 10.0, 20.0, 30.0, 35.0]);
+        // Reihe und Ergebnis enden auf derselben Zahl.
+        assert_eq!(r.reihe.last().unwrap().mah, r.mah);
+        assert!(crate::messreihe::dateiname(r).is_some());
+
+        // Der naechste Durchgang faengt leer an.
+        s.begin(&metrics_t(1.39, 0.2, 1), t0 + Duration::from_secs(100));
+        assert!(s.reihe.fertig().is_empty());
     }
 
     #[test]
