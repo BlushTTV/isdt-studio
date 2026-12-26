@@ -11,6 +11,7 @@
 //! Trennzeichen ist `;`, Dezimaltrennzeichen `.`. Das importiert Excel mit
 //! deutschen Einstellungen ohne Nachfrage.
 
+use crate::lang::tr;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -261,10 +262,10 @@ impl RunWriter {
     pub fn create(base: &Path, run_id: &str, comma: bool) -> Result<Self> {
         let dir = base.join(run_id);
         fs::create_dir_all(&dir)
-            .with_context(|| format!("Ordner {} liess sich nicht anlegen", pfad_kurz(&dir)))?;
+            .with_context(|| tf!("Ordner {} liess sich nicht anlegen", "Could not create folder {}", pfad_kurz(&dir)))?;
         let path = dir.join("messwerte.csv");
         let file = File::create(&path)
-            .with_context(|| format!("{} liess sich nicht anlegen", pfad_kurz(&path)))?;
+            .with_context(|| tf!("{} liess sich nicht anlegen", "Could not create {}", pfad_kurz(&path)))?;
         let mut sink = BufWriter::new(file);
         if comma {
             write!(sink, "{BOM}")?;
@@ -339,9 +340,9 @@ pub struct RunReport {
 pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
     fs::create_dir_all(dir)?;
 
-    let json = serde_json::to_string_pretty(report).context("JSON liess sich nicht bauen")?;
+    let json = serde_json::to_string_pretty(report).context(tr("JSON liess sich nicht bauen", "Could not build the JSON"))?;
     schreibe_atomar(&dir.join("ergebnisse.json"), json.as_bytes())
-        .context("ergebnisse.json liess sich nicht schreiben")?;
+        .context(tr("ergebnisse.json liess sich nicht schreiben", "Could not write ergebnisse.json"))?;
 
     // Ein Fehler hier haelt die Ergebnisse nicht auf -- die sind
     // wichtiger. Gemeldet wird er am Ende trotzdem.
@@ -432,7 +433,7 @@ pub fn write_report(dir: &Path, report: &RunReport, comma: bool) -> Result<()> {
     }
 
     schreibe_atomar(&dir.join("ergebnisse.csv"), out.as_bytes())
-        .context("ergebnisse.csv liess sich nicht schreiben")?;
+        .context(tr("ergebnisse.csv liess sich nicht schreiben", "Could not write ergebnisse.csv"))?;
     match reihenfehler {
         Some(e) => Err(e),
         None => Ok(()),
@@ -545,7 +546,7 @@ pub fn pfad_kurz(p: &Path) -> String {
     // gewaehltes Ausgabeziel kann genauso einen Namen enthalten.
     p.file_name()
         .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "(Pfad)".to_string())
+        .unwrap_or_else(|| tr("(Pfad)", "(path)").to_string())
 }
 
 /// Was in der Liste der Laeufe ueber einen Lauf steht.
@@ -649,7 +650,7 @@ pub fn rename_run(
     _note: Option<&str>,
     _comma: bool,
 ) -> Result<()> {
-    anyhow::bail!("Die Demo im Browser kann nichts ändern: die Läufe sind fest eingebaut.")
+    anyhow::bail!(tf!("Die Demo im Browser kann nichts ändern: die Läufe sind fest eingebaut.", "The browser demo cannot change anything: the runs are built in."))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -681,7 +682,7 @@ pub fn rename_run(
 /// muss unterhalb des Datenordners liegen.
 #[cfg(target_arch = "wasm32")]
 pub fn delete_run(_base: &Path, _run_id: &str) -> Result<()> {
-    anyhow::bail!("Die Demo im Browser kann nichts löschen: die Läufe sind fest eingebaut.")
+    anyhow::bail!(tf!("Die Demo im Browser kann nichts löschen: die Läufe sind fest eingebaut.", "The browser demo cannot delete anything: the runs are built in."))
 }
 
 /// Loescht mehrere Laeufe. Zurueck kommt, welche es wurden, und was
@@ -720,7 +721,7 @@ pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
         || !einfacher_name
         || Path::new(run_id).components().count() != 1
     {
-        anyhow::bail!("{run_id} ist keine gueltige Laufkennung");
+        anyhow::bail!(tf!("{run_id} ist keine gueltige Laufkennung", "{run_id} is not a valid run ID"));
     }
     // Der Datenordner wird einmal aufgeloest, und die oben geprüfte
     // Kennung wird daran gehaengt.
@@ -739,21 +740,21 @@ pub fn delete_run(base: &Path, run_id: &str) -> Result<()> {
     // Datenordner.
     let basis = base
         .canonicalize()
-        .with_context(|| format!("{} ist nicht erreichbar", pfad_kurz(base)))?;
+        .with_context(|| tf!("{} ist nicht erreichbar", "{} is not reachable", pfad_kurz(base)))?;
     let ziel = basis.join(run_id);
     // Was den Weg aus dem Ordner herausfuehren koennte, ist eine
     // Verknuepfung. Die wird nicht verfolgt und nicht geloescht.
     let art = fs::symlink_metadata(&ziel)
-        .with_context(|| format!("{run_id} ist nicht im Datenordner"))?
+        .with_context(|| tf!("{run_id} ist nicht im Datenordner", "{run_id} is not in the data folder"))?
         .file_type();
     if art.is_symlink() {
-        anyhow::bail!("{run_id} ist eine Verknuepfung und wird nicht geloescht");
+        anyhow::bail!(tf!("{run_id} ist eine Verknuepfung und wird nicht geloescht", "{run_id} is a link and will not be deleted"));
     }
     if !art.is_dir() {
-        anyhow::bail!("{run_id} ist kein Ordner");
+        anyhow::bail!(tf!("{run_id} ist kein Ordner", "{run_id} is not a folder"));
     }
     fs::remove_dir_all(&ziel)
-        .with_context(|| format!("{} liess sich nicht loeschen", pfad_kurz(&ziel)))?;
+        .with_context(|| tf!("{} liess sich nicht loeschen", "Could not delete {}", pfad_kurz(&ziel)))?;
     Ok(())
 }
 
@@ -767,8 +768,8 @@ pub fn load_report(_base: &Path, run_id: &str) -> Result<RunReport> {
 pub fn load_report(base: &Path, run_id: &str) -> Result<RunReport> {
     let path = base.join(run_id).join("ergebnisse.json");
     let text = fs::read_to_string(&path)
-        .with_context(|| format!("{} liess sich nicht lesen", pfad_kurz(&path)))?;
-    serde_json::from_str(ohne_bom(&text)).context("ergebnisse.json ist beschaedigt")
+        .with_context(|| tf!("{} liess sich nicht lesen", "Could not read {}", pfad_kurz(&path)))?;
+    serde_json::from_str(ohne_bom(&text)).context(tr("ergebnisse.json ist beschaedigt", "ergebnisse.json is damaged"))
 }
 
 #[cfg(test)]

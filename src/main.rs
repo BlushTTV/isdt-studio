@@ -20,6 +20,9 @@
 // weiterhin auf.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Zuerst, damit alle anderen Module `tf!` kennen.
+#[macro_use]
+mod lang;
 mod analysis;
 /// Pruefungen gegen einen echten Mitschnitt; enthaelt nur Tests.
 #[cfg(test)]
@@ -98,6 +101,12 @@ fn main() {
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
+    // Als Erstes, damit auch --help und --probe in der eingestellten
+    // Sprache antworten.
+    let config_dir = app_dir();
+    let cfg = crate::config::Config::load(&config_dir);
+    lang::setzen(cfg.sprache);
+
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
         return Ok(());
@@ -109,20 +118,15 @@ fn main() -> Result<()> {
     // Die Einstellungen liegen im Programmordner, nicht im Messordner:
     // wer mit --runs-dir eine andere Platte ansteuert, will deswegen
     // nicht seine Kuerzel und sein Farbthema verlieren.
-    let config_dir = app_dir();
     if let Err(e) = std::fs::create_dir_all(&config_dir) {
         // Kein Abbruch -- messen geht auch ohne gespeicherte
         // Einstellungen. Aber es soll nicht stillschweigend geschehen.
         eprintln!(
-            "Hinweis: {} liess sich nicht anlegen ({e}). Einstellungen \
-             werden nicht gespeichert.",
+            "{}", tf!("Hinweis: {} liess sich nicht anlegen ({e}). Einstellungen \
+             werden nicht gespeichert.", "Note: could not create {} ({e}). Settings will not be saved.",
             export::pfad_kurz(&config_dir)
-        );
+        ));
     }
-
-    // Die Einstellungen schon hier lesen: die Fenstergroesse muss
-    // feststehen, bevor das Fenster aufgeht.
-    let cfg = crate::config::Config::load(&config_dir);
 
     // Reihenfolge: --runs-dir schlaegt alles, dann der zuletzt selbst
     // gewaehlte Ordner, dann der Vorgabeort. Einen gespeicherten
@@ -142,10 +146,10 @@ fn main() -> Result<()> {
             } else {
                 if !cfg.runs_dir.is_empty() {
                     eprintln!(
-                        "Hinweis: {} ist nicht erreichbar, es gilt wieder der \
-                         Vorgabeort.",
+                        "{}", tf!("Hinweis: {} ist nicht erreichbar, es gilt wieder der \
+                         Vorgabeort.", "Note: {} is not reachable, falling back to the default location.",
                         export::pfad_kurz(&gemerkt)
-                    );
+                    ));
                 }
                 default_runs_dir()
             }
@@ -153,10 +157,10 @@ fn main() -> Result<()> {
     };
     if let Err(e) = std::fs::create_dir_all(&runs_dir) {
         eprintln!(
-            "Achtung: {} liess sich nicht anlegen ({e}). Messungen lassen \
-             sich dort nicht speichern.",
+            "{}", tf!("Achtung: {} liess sich nicht anlegen ({e}). Messungen lassen \
+             sich dort nicht speichern.", "Warning: could not create {} ({e}). Measurements cannot be saved there.",
             export::pfad_kurz(&runs_dir)
-        );
+        ));
     }
 
     let options = eframe::NativeOptions {
@@ -173,24 +177,24 @@ fn main() -> Result<()> {
         options,
         Box::new(move |cc| Ok(Box::new(ui::App::new(cc, runs_dir, config_dir, cfg)))),
     )
-    .map_err(|e| anyhow::anyhow!("Fenster liess sich nicht oeffnen: {e}"))
+    .map_err(|e| anyhow::anyhow!(tf!("Fenster liess sich nicht oeffnen: {e}", "Could not open the window: {e}")))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn print_help() {
     println!(
-        "ISDT Studio -- Messen und Auswerten mit ISDT-Ladegeraeten\n\
+        "{}", tf!("ISDT Studio -- Messen und Auswerten mit ISDT-Ladegeraeten\n\
          \n\
          Aufrufe:\n  \
            isdt-studio                   Oberflaeche starten\n  \
            isdt-studio --probe           Geraet kurz pruefen und beenden\n  \
            isdt-studio --runs-dir <Pfad> anderen Speicherort verwenden\n\
          \n\
-         Standard-Speicherort: {}",
+         Standard-Speicherort: {}", "ISDT Studio -- measuring and analysing with ISDT chargers\n\nUsage:\n  isdt-studio                   start the interface\n  isdt-studio --probe           check the device briefly and exit\n  isdt-studio --runs-dir <path> use a different storage location\n\nDefault storage location: {}",
         // Auch --help landet in Fehlerberichten; der volle Pfad
         // traegt den Benutzernamen.
         export::pfad_kurz(&default_runs_dir())
-    );
+    ));
 }
 
 /// Der Ordner des Programms, je nach System an der ueblichen Stelle.
@@ -221,7 +225,7 @@ fn default_runs_dir() -> PathBuf {
 #[cfg(not(target_arch = "wasm32"))]
 fn probe() -> Result<()> {
     let found = device::find_devices()?;
-    println!("Gefundene Geraete: {}", found.len());
+    println!("{}", tf!("Gefundene Geraete: {}", "Devices found: {}", found.len()));
     for d in &found {
         println!(
             "  {:04x}:{:04x}  {} {}",
@@ -229,30 +233,30 @@ fn probe() -> Result<()> {
         );
     }
     if found.is_empty() {
-        println!("Kein ISDT-Geraet gefunden. Datenfaehiges USB-C-Kabel verwendet?");
+        println!("{}", tf!("Kein ISDT-Geraet gefunden. Datenfaehiges USB-C-Kabel verwendet?", "No ISDT device found. Are you using a USB-C cable that carries data?"));
         return Ok(());
     }
 
     let mut c = Charger::open_first()?;
-    println!("Verbindungstest: {:?}", c.link_test()?);
+    println!("{}", tf!("Verbindungstest: {:?}", "Connection test: {:?}", c.link_test()?));
 
     let info = c.device_info()?;
     println!(
-        "Modell {}  Name {}  HW {}  Bootloader {}  Anwendung {}",
+        "{}", tf!("Modell {}  Name {}  HW {}  Bootloader {}  Anwendung {}", "Model {}  Name {}  HW {}  Bootloader {}  Application {}",
         info.model, info.name, info.hardware_version, info.bootloader_version, info.app_version
-    );
+    ));
     match c.serial_number()? {
-        Some(s) => println!("Seriennummer: {s}"),
-        None => println!("Seriennummer: vom Geraet nicht unterstuetzt"),
+        Some(s) => println!("{}", tf!("Seriennummer: {s}", "Serial number: {s}")),
+        None => println!("{}", tf!("Seriennummer: vom Geraet nicht unterstuetzt", "Serial number: not supported by the device")),
     }
 
     let channels = c.detect_channel_count(&info.model, 16);
-    println!("Schaechte: {channels}");
+    println!("{}", tf!("Schaechte: {channels}", "Slots: {channels}"));
 
     for ch in 0..channels {
         match c.metrics(ch)? {
             Some(m) => println!(
-                "  Schacht {}: {:.3} V  {:+.3} A  Modus {} ({})  {} mAh  {} mWh",
+                "{}", tf!("  Schacht {}: {:.3} V  {:+.3} A  Modus {} ({})  {} mAh  {} mWh", "  Slot {}: {:.3} V  {:+.3} A  Mode {} ({})  {} mAh  {} mWh",
                 ch + 1,
                 m.voltage_v,
                 m.current_a,
@@ -260,13 +264,13 @@ fn probe() -> Result<()> {
                 m.mode_text().0,
                 m.capacity_raw,
                 m.energy_mwh
-            ),
-            None => println!("  Schacht {}: keine Antwort", ch + 1),
+            )),
+            None => println!("{}", tf!("  Schacht {}: keine Antwort", "  Slot {}: no reply", ch + 1)),
         }
     }
     println!(
-        "Letzte Einzelabfrage: {:.2} ms",
+        "{}", tf!("Letzte Einzelabfrage: {:.2} ms", "Last single query: {:.2} ms",
         c.last_roundtrip.as_secs_f64() * 1000.0
-    );
+    ));
     Ok(())
 }

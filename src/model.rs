@@ -20,6 +20,7 @@
 //! Die Oberflaeche zeigt die Rohnummer und kennzeichnet, ob die Bedeutung
 //! bestaetigt oder geraten ist.
 
+use crate::lang::tr;
 use serde::{Deserialize, Serialize};
 
 /// Ab diesem Strom gilt ein Schacht als aktiv (20 mA).
@@ -39,7 +40,7 @@ pub enum Confidence {
 /// Beschreibung einer Modus-Nummer.
 pub fn describe_mode(id: u8) -> (&'static str, Confidence) {
     match id {
-        0 => ("Leerlauf", Confidence::Measured),
+        0 => (tr("Leerlauf", "idle"), Confidence::Measured),
         // Die vier folgenden Nummern sind am Geraet nachgemessen. Sie
         // liegen durchweg um eins ueber isdttools Tabelle, die vom C4 und
         // A4 stammt: was dort 3, 4, 5, 6 heisst (laedt, geladen,
@@ -52,19 +53,19 @@ pub fn describe_mode(id: u8) -> (&'static str, Confidence) {
         //
         // Wer isdttools Benennung uebernimmt, liest deshalb einen
         // laufenden Durchgang als abgeschlossen -- genau andersherum.
-        4 => ("lädt", Confidence::Measured),
-        5 => ("geladen (fertig)", Confidence::Measured),
-        6 => ("entlädt", Confidence::Measured),
-        7 => ("entladen (fertig)", Confidence::Measured),
-        1 => ("wartet", Confidence::Guessed),
-        2 => ("Zelle ruht", Confidence::Guessed),
-        3 => ("bereitet vor", Confidence::Guessed),
-        8 => ("Lagerung fertig", Confidence::Guessed),
-        9 => ("Zyklus", Confidence::Guessed),
-        10 => ("Zyklus fertig", Confidence::Guessed),
-        11 => ("Analyse", Confidence::Guessed),
-        12 => ("Analyse fertig", Confidence::Guessed),
-        _ => ("unbekannt", Confidence::Unknown),
+        4 => (tr("lädt", "charging"), Confidence::Measured),
+        5 => (tr("geladen (fertig)", "charged (done)"), Confidence::Measured),
+        6 => (tr("entlädt", "discharging"), Confidence::Measured),
+        7 => (tr("entladen (fertig)", "discharged (done)"), Confidence::Measured),
+        1 => (tr("wartet", "waiting"), Confidence::Guessed),
+        2 => (tr("Zelle ruht", "cell resting"), Confidence::Guessed),
+        3 => (tr("bereitet vor", "preparing"), Confidence::Guessed),
+        8 => (tr("Lagerung fertig", "storage done"), Confidence::Guessed),
+        9 => (tr("Zyklus", "cycle"), Confidence::Guessed),
+        10 => (tr("Zyklus fertig", "cycle done"), Confidence::Guessed),
+        11 => (tr("Analyse", "analysis"), Confidence::Guessed),
+        12 => (tr("Analyse fertig", "analysis done"), Confidence::Guessed),
+        _ => (tr("unbekannt", "unknown"), Confidence::Unknown),
     }
 }
 
@@ -73,17 +74,17 @@ pub fn describe_mode(id: u8) -> (&'static str, Confidence) {
 /// Der C4 EVO meldet auch die Nummer 4, die in isdttools Tabelle fehlt.
 pub fn describe_chemistry(id: u8) -> (&'static str, Confidence) {
     match id {
-        0 => ("automatisch", Confidence::Guessed),
+        0 => (tr("automatisch", "automatic"), Confidence::Guessed),
         1 => ("LiHv", Confidence::Guessed),
         2 => ("Li-Ion", Confidence::Guessed),
         3 => ("LiFePO4", Confidence::Guessed),
-        4 => ("Typ 4", Confidence::Unknown),
+        4 => (tr("Typ 4", "Type 4"), Confidence::Unknown),
         5 => ("NiZn", Confidence::Guessed),
-        6 => ("NiMH (überladen)", Confidence::Guessed),
+        6 => (tr("NiMH (überladen)", "NiMH (overcharged)"), Confidence::Guessed),
         7 => ("Eneloop", Confidence::Guessed),
         8 => ("NiCd", Confidence::Guessed),
         9 => ("NiMH", Confidence::Guessed),
-        _ => ("unbekannt", Confidence::Unknown),
+        _ => (tr("unbekannt", "unknown"), Confidence::Unknown),
     }
 }
 
@@ -94,8 +95,8 @@ pub fn describe_size(id: u8) -> (&'static str, Confidence) {
         1 => ("AA", Confidence::Guessed),
         2 => ("18650", Confidence::Guessed),
         3 => ("26650", Confidence::Guessed),
-        4 => ("leer", Confidence::Guessed),
-        _ => ("unbekannt", Confidence::Unknown),
+        4 => (tr("leer", "empty"), Confidence::Guessed),
+        _ => (tr("unbekannt", "unknown"), Confidence::Unknown),
     }
 }
 

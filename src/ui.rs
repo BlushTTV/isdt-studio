@@ -1,5 +1,6 @@
 //! Die Oberflaeche.
 
+use crate::lang::{Sprache, gespeichert, tr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
@@ -161,9 +162,11 @@ const CARD_H: f32 = 196.0;
 const ZOOM_STEP: f32 = 1.3;
 
 /// Erklaerung zum Innenwiderstand, ueberall dieselbe.
-const RESISTANCE_HINT: &str = "Innenwiderstand in mΩ. Gegen das Gerätedisplay geprüft: die hier gezeigte Zahl stimmt mit der am Gerät überein. isdttool beschriftet dieses Feld als Ohm, das ist ein Versehen.
+fn resistance_hint() -> &'static str {
+    tr("Innenwiderstand in mΩ. Gegen das Gerätedisplay geprüft: die hier gezeigte Zahl stimmt mit der am Gerät überein. isdttool beschriftet dieses Feld als Ohm, das ist ein Versehen.
 
-Das Display rundet auf, die übertragene Zahl rundet ab; ein Unterschied von 1 ist deshalb normal.";
+Das Display rundet auf, die übertragene Zahl rundet ab; ein Unterschied von 1 ist deshalb normal.", "Internal resistance in mΩ. Checked against the charger's display: the number shown here matches the one on the device. isdttool labels this field as ohms, which is a mistake.\n\nThe display rounds up, the transmitted number rounds down; a difference of 1 is therefore normal.")
+}
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -215,9 +218,9 @@ enum XAxis {
 impl XAxis {
     fn label(self) -> &'static str {
         match self {
-            Self::Time => "Zeit (min)",
-            Self::Capacity => "Kapazität (mAh)",
-            Self::Energy => "Energie (mWh)",
+            Self::Time => tr("Zeit (min)", "Time (min)"),
+            Self::Capacity => tr("Kapazität (mAh)", "Capacity (mAh)"),
+            Self::Energy => tr("Energie (mWh)", "Energy (mWh)"),
         }
     }
 }
@@ -330,6 +333,7 @@ impl App {
         config_dir: PathBuf,
         cfg: Config,
     ) -> Self {
+        crate::lang::setzen(cfg.sprache);
         // Das richtige Thema gleich beim ersten Bild, sonst blitzt kurz
         // das falsche auf. Die Feinheiten setzt `apply_look` danach.
         let start = if cfg.light_theme {
@@ -554,7 +558,7 @@ impl App {
         self.last_save = Instant::now();
         match self.cfg.save(&self.config_dir) {
             Ok(()) => self.saved = self.cfg.clone(),
-            Err(e) => self.status = Some(format!("Einstellungen nicht gespeichert: {e}")),
+            Err(e) => self.status = Some(tf!("Einstellungen nicht gespeichert: {e}", "Settings not saved: {e}")),
         }
     }
 
@@ -628,9 +632,13 @@ impl App {
             return;
         }
         for line in lines {
-            let color = if line.contains("fertig") || line.contains("Verbunden") {
+            let color = if ["fertig", "Verbunden", " done", "Connected"]
+                .iter()
+                .any(|w| line.contains(w)) {
                 ok_color()
-            } else if line.contains("nicht") || line.contains("verloren") {
+            } else if ["nicht", "verloren", " not ", "Not ", "lost", "failed"]
+                .iter()
+                .any(|w| line.contains(w)) {
                 bad_color()
             } else {
                 accent()
@@ -708,9 +716,9 @@ fn hms(secs: f64) -> String {
 
 fn confidence_hint(c: Confidence) -> &'static str {
     match c {
-        Confidence::Measured => "am Gerät nachgewiesen",
-        Confidence::Guessed => "aus der isdttool-Tabelle übernommen, hier nicht geprüft",
-        Confidence::Unknown => "Bedeutung unbekannt",
+        Confidence::Measured => tr("am Gerät nachgewiesen", "confirmed on the device"),
+        Confidence::Guessed => tr("aus der isdttool-Tabelle übernommen, hier nicht geprüft", "taken from the isdttool table, not verified here"),
+        Confidence::Unknown => tr("Bedeutung unbekannt", "meaning unknown"),
     }
 }
 
@@ -753,7 +761,9 @@ impl App {
     fn top_bar(&mut self, ui: &mut Ui) {
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            // Umbrechend, damit bei schmalem Fenster kein Reiter und auch
+            // der Sprachschalter nicht rechts hinausfaellt.
+            ui.horizontal_wrapped(|ui| {
                 let (connected, model, fw, running) = {
                     let st = self.sampler.state.lock().unwrap();
                     (
@@ -768,11 +778,11 @@ impl App {
                 ui.label(RichText::new("\u{25cf}").color(color).size(14.0));
                 ui.heading("ISDT Studio");
                 if connected {
-                    let name = if model.is_empty() { "Ladegerät" } else { &model };
+                    let name = if model.is_empty() { tr("Ladegerät", "Charger") } else { &model };
                     ui.label(RichText::new(format!("{name} · FW {fw}")).color(muted()));
                 } else {
-                    ui.label(RichText::new("nicht verbunden").color(bad_color()));
-                    if ui.button("Neu verbinden").clicked() {
+                    ui.label(RichText::new(tr("nicht verbunden", "not connected")).color(bad_color()));
+                    if ui.button(tr("Neu verbinden", "Reconnect")).clicked() {
                         self.sampler.send(Command::Reconnect);
                     }
                 }
@@ -786,7 +796,7 @@ impl App {
                 // dann nicht mehr anklickbar.
                 if running {
                     if ui
-                        .button(RichText::new("\u{25a0} Aufzeichnung beenden").color(bad_color()))
+                        .button(RichText::new(tr("\u{25a0} Aufzeichnung beenden", "\u{25a0} Stop recording")).color(bad_color()))
                         .clicked()
                     {
                         self.sampler.send(Command::StopRun);
@@ -794,7 +804,7 @@ impl App {
                     }
                 } else {
                     if ui
-                        .button(RichText::new("\u{25cf} Aufzeichnung starten").color(ok_color()))
+                        .button(RichText::new(tr("\u{25cf} Aufzeichnung starten", "\u{25cf} Start recording")).color(ok_color()))
                         .clicked()
                     {
                         self.sampler.send(Command::StartRun {
@@ -803,18 +813,38 @@ impl App {
                     }
                     ui.add(
                         egui::TextEdit::singleline(&mut self.note)
-                            .hint_text("Notiz zum Lauf")
-                            .desired_width(150.0),
+                            .hint_text(tr("Notiz zum Lauf", "Run note"))
+                            .desired_width(105.0),
                     );
                 }
 
                 ui.separator();
                 ui.selectable_value(&mut self.tab, Tab::Live, "Live");
-                ui.selectable_value(&mut self.tab, Tab::Results, "Ergebnisse");
-                ui.selectable_value(&mut self.tab, Tab::Compare, "Vergleich");
-                ui.selectable_value(&mut self.tab, Tab::Device, "Gerät");
-                ui.selectable_value(&mut self.tab, Tab::Settings, "Einstellungen");
+                ui.selectable_value(&mut self.tab, Tab::Results, tr("Ergebnisse", "Results"));
+                ui.selectable_value(&mut self.tab, Tab::Compare, tr("Vergleich", "Compare"));
+                ui.selectable_value(&mut self.tab, Tab::Device, tr("Gerät", "Device"));
+                ui.selectable_value(&mut self.tab, Tab::Settings, tr("Einstellungen", "Settings"));
 
+                ui.separator();
+                let vorher = self.cfg.sprache;
+                // Als ein Stueck, damit beim Umbrechen nicht eine der
+                // beiden allein in die naechste Zeile rutscht.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (s, text, hinweis) in [
+                        (Sprache::De, "DE", "Oberfläche auf Deutsch"),
+                        (Sprache::En, "EN", "Interface in English"),
+                    ] {
+                        ui.selectable_value(&mut self.cfg.sprache, s, text)
+                            .on_hover_text(hinweis);
+                    }
+                });
+                if self.cfg.sprache != vorher {
+                    // Gilt ab dem naechsten Bild; gespeichert wird sie
+                    // mit den uebrigen Einstellungen.
+                    crate::lang::setzen(self.cfg.sprache);
+                    self.refresh_runs();
+                }
             });
             ui.add_space(4.0);
         });
@@ -828,13 +858,13 @@ impl App {
                 // In der Demo gibt es keine Abfragezeiten zu messen. Statt
                 // ueberall Nullen zu zeigen, sagt die Zeile, was laeuft.
                 #[cfg(target_arch = "wasm32")]
-                let zeile = "Demo im Browser · aufgezeichneter Lauf, 280-fache \
-                             Geschwindigkeit · kein Gerät"
+                let zeile = tr("Demo im Browser · aufgezeichneter Lauf, 280-fache \
+                             Geschwindigkeit · kein Gerät", "Browser demo · recorded run at 280x speed · no device")
                     .to_string();
                 #[cfg(not(target_arch = "wasm32"))]
-                let zeile = format!(
+                let zeile = tf!(
                     "Durchlauf {:.0} ms von {} ms Takt · Einzelabfrage {:.1} ms · \
-                     neuer Messwert alle {:.0} ms",
+                     neuer Messwert alle {:.0} ms", "Sweep {:.0} ms of {} ms interval · single query {:.1} ms · new reading every {:.0} ms",
                     st.stats.sweep_ms,
                     st.sweep.as_millis(),
                     st.stats.roundtrip_ms,
@@ -846,15 +876,15 @@ impl App {
                     .size(11.0),
                 )
                 .on_hover_text(
-                    "Durchlauf: wie lange das Abfragen aller Schächte dauert. Takt: in \
+                    tr("Durchlauf: wie lange das Abfragen aller Schächte dauert. Takt: in \
                      welchem Abstand das wiederholt wird. Neuer Messwert: wie oft sich \
                      ein gemeldeter Wert tatsächlich ändert — bei ruhenden Zellen auch \
-                     durch Rauschen in den letzten Millivolt.",
+                     durch Rauschen in den letzten Millivolt.", "Sweep: how long it takes to query all slots. Interval: how often that is repeated. New reading: how often a reported value actually changes — with resting cells, also due to noise in the last few millivolts."),
                 );
                 ui.separator();
                 ui.label(
-                    RichText::new(format!(
-                        "{} Durchläufe · {} Messpunkte · {} Wiederholungen übersprungen",
+                    RichText::new(tf!(
+                        "{} Durchläufe · {} Messpunkte · {} Wiederholungen übersprungen", "{} sweeps · {} samples · {} repeats skipped",
                         st.stats.sweeps, st.stats.samples_recorded, st.stats.duplicate_polls
                     ))
                     .color(muted())
@@ -863,7 +893,7 @@ impl App {
                 if let Some(run) = st.run.as_ref() {
                     ui.separator();
                     ui.label(
-                        RichText::new(format!("Lauf {} · {} Zeilen", run.id, run.rows))
+                        RichText::new(tf!("Lauf {} · {} Zeilen", "Run {} · {} rows", run.id, run.rows))
                             .color(ok_color())
                             .size(11.0),
                     );
@@ -874,14 +904,14 @@ impl App {
                     // mehr.
                     if st.geraet_steht {
                         ui.label(
-                            RichText::new("· Gerät meldet nichts Neues")
+                            RichText::new(tr("· Gerät meldet nichts Neues", "· device reports nothing new"))
                                 .color(bad_color())
                                 .size(11.0),
                         )
                         .on_hover_text(
-                            "Seit über einer Minute kommt kein neuer Messwert. Die \
+                            tr("Seit über einer Minute kommt kein neuer Messwert. Die \
                              Aufzeichnung läuft weiter, es kommt aber nichts an — Kabel, \
-                             Gerät oder USB-Energiesparen prüfen.",
+                             Gerät oder USB-Energiesparen prüfen.", "No new reading for over a minute. The recording continues, but nothing is arriving — check the cable, the device and USB power saving."),
                         );
                     }
                     // Sichtbar machen, dass der Rechner festgehalten
@@ -890,19 +920,19 @@ impl App {
                     // will, soll es nachsehen können.
                     if st.awake_held {
                         ui.label(
-                            RichText::new("· bleibt wach")
+                            RichText::new(tr("· bleibt wach", "· stays awake"))
                                 .color(ok_color())
                                 .size(11.0),
                         )
                         .on_hover_text(
-                            "Der Rechner wird bis zum Ende der Aufzeichnung am Einschlafen \
-                             gehindert. Der Bildschirm darf ausgehen.",
+                            tr("Der Rechner wird bis zum Ende der Aufzeichnung am Einschlafen \
+                             gehindert. Der Bildschirm darf ausgehen.", "The computer is kept awake until the recording ends. The display may turn off."),
                         );
                     } else if st.keep_awake {
-                        ui.label(RichText::new("· schläft evtl. ein").color(bad_color()).size(11.0))
+                        ui.label(RichText::new(tr("· schläft evtl. ein", "· may fall asleep")).color(bad_color()).size(11.0))
                             .on_hover_text(
-                                "Der Rechner liess sich nicht am Einschlafen hindern. Schläft \
-                                 er ein, wird in der Zeit nicht gezählt.",
+                                tr("Der Rechner liess sich nicht am Einschlafen hindern. Schläft \
+                                 er ein, wird in der Zeit nicht gezählt.", "The computer could not be kept awake. If it falls asleep, nothing is counted during that time."),
                             );
                     }
                 }
@@ -1035,11 +1065,11 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     match run {
                         Some(r) => {
-                            Self::pill(ui, "zeichnet auf", ok_color()).on_hover_text(
-                                "Alles, was Strom zieht, wird mitgeschrieben.",
+                            Self::pill(ui, tr("zeichnet auf", "recording"), ok_color()).on_hover_text(
+                                tr("Alles, was Strom zieht, wird mitgeschrieben.", "Everything that draws current is being recorded."),
                             );
                             ui.label(
-                                RichText::new(format!("{} · {} Zeilen", r.id, r.rows))
+                                RichText::new(tf!("{} · {} Zeilen", "{} · {} rows", r.id, r.rows))
                                     .color(muted())
                                     .size(11.0),
                             );
@@ -1049,19 +1079,19 @@ impl App {
                             // Seite ohne die Anleitung aufruft, soll das
                             // sofort sehen und nicht erst vermuten.
                             #[cfg(target_arch = "wasm32")]
-                            Self::pill(ui, "Demo", est_color());
+                            Self::pill(ui, tr("Demo", "Demo"), est_color());
                             #[cfg(not(target_arch = "wasm32"))]
-                            Self::pill(ui, "zeichnet nicht auf", warn_color());
+                            Self::pill(ui, tr("zeichnet nicht auf", "not recording"), warn_color());
                             ui.label(
                                 // Kurz halten: die Zeile teilt sich den
                                 // Platz mit den Zaehlern rechts und lief
                                 // bei schmalem Fenster in sie hinein.
                                 RichText::new(if cfg!(target_arch = "wasm32") {
-                                    "Aufgezeichneter Lauf im Zeitraffer, kein Gerät."
+                                    tr("Aufgezeichneter Lauf im Zeitraffer, kein Gerät.", "Recorded run in time lapse, no device.")
                                 } else if auto_start {
-                                    "Startet von selbst, sobald ein Schacht Strom zieht."
+                                    tr("Startet von selbst, sobald ein Schacht Strom zieht.", "Starts by itself as soon as a slot draws current.")
                                 } else {
-                                    "Messwerte werden angezeigt, aber nicht gespeichert."
+                                    tr("Messwerte werden angezeigt, aber nicht gespeichert.", "Readings are shown but not saved.")
                                 })
                                 .color(muted())
                                 .size(11.0),
@@ -1081,17 +1111,17 @@ impl App {
                                 .size(13.0),
                         )
                         .on_hover_text(
-                            "Summe über alle Schächte in dieser Sitzung. Das Minus \
+                            tr("Summe über alle Schächte in dieser Sitzung. Das Minus \
                              steht nur, wenn ausschließlich entladen wird -- bei \
                              gemischter Richtung wäre ein Vorzeichen für die Summe \
-                             falsch.",
+                             falsch.", "Total over all slots in this session. The minus sign only appears when every slot is discharging -- with mixed directions, a sign on the total would be wrong."),
                         );
                         ui.add_space(10.0);
                         for (n, text, col) in [
-                            (entladen, "entlädt", SLOT_COLORS[0]),
-                            (laden, "lädt", warn_color()),
-                            (fertig, "fertig", ok_color()),
-                            (leer, "leer", muted()),
+                            (entladen, tr("entlädt", "discharging"), SLOT_COLORS[0]),
+                            (laden, tr("lädt", "charging"), warn_color()),
+                            (fertig, tr("fertig", "done"), ok_color()),
+                            (leer, tr("leer", "empty"), muted()),
                         ] {
                             if n > 0 {
                                 Self::pill(ui, &format!("{n}× {text}"), col);
@@ -1128,36 +1158,36 @@ impl App {
     fn live_plot(&mut self, ui: &mut Ui, slots: &[crate::sampler::SlotState]) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Live-Kurven").strong());
-            ui.checkbox(&mut self.show_voltage, "Spannung");
-            ui.checkbox(&mut self.show_current, "Strom");
+            ui.label(RichText::new(tr("Live-Kurven", "Live curves")).strong());
+            ui.checkbox(&mut self.show_voltage, tr("Spannung", "Voltage"));
+            ui.checkbox(&mut self.show_current, tr("Strom", "Current"));
             ui.separator();
-            ui.label("X-Achse:");
-            ui.selectable_value(&mut self.live_x, XAxis::Time, "Zeit");
+            ui.label(tr("X-Achse:", "X axis:"));
+            ui.selectable_value(&mut self.live_x, XAxis::Time, tr("Zeit", "Time"));
             ui.selectable_value(&mut self.live_x, XAxis::Capacity, "mAh");
             ui.selectable_value(&mut self.live_x, XAxis::Energy, "mWh");
             ui.separator();
-            ui.checkbox(&mut self.follow, "Mitlaufen").on_hover_text(
-                "Hält den Ausschnitt so, dass der neueste Messpunkt immer zu sehen \
+            ui.checkbox(&mut self.follow, tr("Mitlaufen", "Follow")).on_hover_text(
+                tr("Hält den Ausschnitt so, dass der neueste Messpunkt immer zu sehen \
                  ist. Sobald du ziehst oder zoomst, schaltet sich das von selbst ab, \
-                 damit dir die Ansicht nicht unter den Händen wegspringt.",
+                 damit dir die Ansicht nicht unter den Händen wegspringt.", "Keeps the newest sample in view. As soon as you drag or zoom, this turns itself off so the view does not jump away under your hands."),
             );
             if ui
-                .button("Ansicht zurücksetzen")
-                .on_hover_text("Zeigt wieder alles und schaltet das Mitlaufen ein.")
+                .button(tr("Ansicht zurücksetzen", "Reset view"))
+                .on_hover_text(tr("Zeigt wieder alles und schaltet das Mitlaufen ein.", "Shows everything again and turns Follow back on."))
                 .clicked()
             {
                 self.plot_reset = true;
                 self.follow = true;
             }
-            if ui.small_button("−").on_hover_text("Herauszoomen").clicked() {
+            if ui.small_button("−").on_hover_text(tr("Herauszoomen", "Zoom out")).clicked() {
                 self.zoom_pending *= 1.0 / ZOOM_STEP;
             }
-            if ui.small_button("+").on_hover_text("Hineinzoomen").clicked() {
+            if ui.small_button("+").on_hover_text(tr("Hineinzoomen", "Zoom in")).clicked() {
                 self.zoom_pending *= ZOOM_STEP;
             }
             ui.label(
-                RichText::new("Mausrad zoomt · Ziehen verschiebt · rechte Maustaste rahmt ein")
+                RichText::new(tr("Mausrad zoomt · Ziehen verschiebt · rechte Maustaste rahmt ein", "Scroll to zoom · drag to pan · right button to frame an area"))
                     .color(muted())
                     .size(10.0),
             );
@@ -1417,9 +1447,9 @@ impl App {
                         !m.has_cell(),
                         m.is_charging(),
                         m.progress_pct,
-                        Some(format!(
+                        Some(tf!(
                             "Gerät meldet Modus {} ({}) — {}.\n\
-                             Entscheidend ist hier aber der Stromfluss, nicht die Modus-Nummer.",
+                             Entscheidend ist hier aber der Stromfluss, nicht die Modus-Nummer.", "Device reports mode {} ({}) — {}.\nWhat counts here is the current flow, not the mode number.",
                             m.mode_id,
                             mode,
                             confidence_hint(conf)
@@ -1430,11 +1460,11 @@ impl App {
             };
 
         let (state_text, state_color) = match s.phase {
-            Phase::Running if charging => ("lädt", warn_color()),
-            Phase::Running => ("entlädt", color),
-            Phase::Done => ("fertig", ok_color()),
-            Phase::Idle if empty => ("leer", muted()),
-            Phase::Idle => ("Leerlauf", muted()),
+            Phase::Running if charging => (tr("lädt", "charging"), warn_color()),
+            Phase::Running => (tr("entlädt", "discharging"), color),
+            Phase::Done => (tr("fertig", "done"), ok_color()),
+            Phase::Idle if empty => (tr("leer", "empty"), muted()),
+            Phase::Idle => (tr("Leerlauf", "idle"), muted()),
         };
 
         let card = egui::Frame::new()
@@ -1452,7 +1482,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
                         ui.label(
-                            RichText::new(format!("SCHACHT {}", s.slot + 1))
+                            RichText::new(tf!("SCHACHT {}", "SLOT {}", s.slot + 1))
                                 .color(color)
                                 .strong()
                                 .size(11.0),
@@ -1460,9 +1490,9 @@ impl App {
                         if let Some(a) = slot_accepts(model, s.slot) {
                             ui.label(RichText::new(a).color(muted()).size(10.0))
                                 .on_hover_text(
-                                    "Bauform dieses Schachts. Sie steht in keinem Messwert: \
+                                    tr("Bauform dieses Schachts. Sie steht in keinem Messwert: \
                                      für einen leeren Schacht meldet das Gerät immer \
-                                     „automatisch AAA\", auch dort, wo keine AAA hineinpasst.",
+                                     „automatisch AAA\", auch dort, wo keine AAA hineinpasst.", "Cell size this slot accepts. No reading contains it: for an empty slot the device always reports \"automatic AAA\", even where no AAA fits."),
                                 );
                         }
                         ui.with_layout(
@@ -1486,7 +1516,7 @@ impl App {
                                 let before = self.labels[idx].clone();
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.labels[idx])
-                                        .hint_text("Kürzel, z. B. GG")
+                                        .hint_text(tr("Kürzel, z. B. GG", "Label, e.g. GG"))
                                         // Hier begrenzen, nicht erst beim
                                         // Speichern: sonst steht im Feld etwas
                                         // anderes als spaeter in der Datei.
@@ -1525,9 +1555,9 @@ impl App {
                                             RichText::new(format!("{i:+.3} A")).size(14.0).color(c),
                                         )
                                         .on_hover_text(
-                                            "Negativ heißt entladen, positiv laden. Diese \
+                                            tr("Negativ heißt entladen, positiv laden. Diese \
                                              Richtung entscheidet, nicht die Modus-Nummer \
-                                             des Geräts.",
+                                             des Geräts.", "Negative means discharging, positive means charging. This direction decides, not the device's mode number."),
                                         );
                                     },
                                 );
@@ -1540,10 +1570,10 @@ impl App {
                                 ui.add_space(4.0);
                                 Self::sparkline(ui, &s.curve, color, 26.0)
                                     .on_hover_text(
-                                        "Spannungsverlauf dieses Durchgangs, zuletzt \
+                                        tr("Spannungsverlauf dieses Durchgangs, zuletzt \
                                          240 Messpunkte. Die Höhe ist auf den gezeigten \
                                          Bereich gedehnt — sie sagt nichts über den \
-                                         absoluten Wert, nur über den Verlauf.",
+                                         absoluten Wert, nur über den Verlauf.", "Voltage of this pass, last 240 samples. The height is stretched to the range shown — it says nothing about the absolute value, only about the shape."),
                                     );
                             }
 
@@ -1557,10 +1587,10 @@ impl App {
                                 if hi > lo + 0.01 {
                                     Some((
                                         1.0 - (((u - lo) / (hi - lo)) as f32).clamp(0.0, 1.0),
-                                        format!(
+                                        tf!(
                                             "Von {hi:.3} V bis zur Auswerteschwelle {lo:.2} V. \
                                              Der Balken schätzt nur den Weg, nicht die \
-                                             verbleibende Kapazität."
+                                             verbleibende Kapazität.", "From {hi:.3} V to the threshold at {lo:.2} V. The bar only estimates the distance, not the remaining capacity."
                                         ),
                                     ))
                                 } else {
@@ -1569,7 +1599,7 @@ impl App {
                             } else if s.phase == Phase::Running && progress > 0 {
                                 Some((
                                     (progress as f32 / 100.0).clamp(0.0, 1.0),
-                                    format!("Das Gerät meldet {progress} % Fortschritt."),
+                                    tf!("Das Gerät meldet {progress} % Fortschritt.", "The device reports {progress} % progress."),
                                 ))
                             } else {
                                 None
@@ -1602,7 +1632,7 @@ impl App {
                                         "mAh",
                                         &Self::mit_vorzeichen(s.mah, ent),
                                     ),
-                                    "Kapazität",
+                                    tr("Kapazität", "Capacity"),
                                     &Self::counter_hint(
                                         s.mah,
                                         f64::from(s.dev_capacity_mah),
@@ -1618,7 +1648,7 @@ impl App {
                                         "mWh",
                                         &Self::mit_vorzeichen(s.mwh, ent),
                                     ),
-                                    "Energie",
+                                    tr("Energie", "Energy"),
                                     &Self::counter_hint(
                                         s.mwh,
                                         f64::from(s.dev_energy_mwh),
@@ -1646,10 +1676,10 @@ impl App {
                                         Self::kv_info(
                                             ui,
                                             halb,
-                                            "Gerät mAh",
+                                            tr("Gerät mAh", "Device mAh"),
                                             &vz(i64::from(s.dev_capacity_mah)),
                                         ),
-                                        "Zähler des Geräts",
+                                        tr("Zähler des Geräts", "The device's own counter"),
                                         &Self::counter_hint(
                                             s.mah,
                                             f64::from(s.dev_capacity_mah),
@@ -1662,10 +1692,10 @@ impl App {
                                         Self::kv_info(
                                             ui,
                                             halb,
-                                            "Gerät mWh",
+                                            tr("Gerät mWh", "Device mWh"),
                                             &vz(i64::from(s.dev_energy_mwh)),
                                         ),
-                                        "Zähler des Geräts",
+                                        tr("Zähler des Geräts", "The device's own counter"),
                                         &Self::counter_hint(
                                             s.mwh,
                                             f64::from(s.dev_energy_mwh),
@@ -1677,11 +1707,11 @@ impl App {
                             }
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
-                                Self::kv(ui, halb, "Laufzeit", &hms(s.runtime_s()));
+                                Self::kv(ui, halb, tr("Laufzeit", "Runtime"), &hms(s.runtime_s()));
                                 Self::kv(
                                     ui,
                                     halb,
-                                    "Start-U",
+                                    tr("Start-U", "Start V"),
                                     &if s.u_start_v > 0.0 {
                                         format!("{:.3} V", s.u_start_v)
                                     } else {
@@ -1691,7 +1721,7 @@ impl App {
                             });
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
-                                Self::kv(ui, halb, "Temperatur", &format!("{temp} °C"));
+                                Self::kv(ui, halb, tr("Temperatur", "Temp."), &format!("{temp} °C"));
                                 let ri = Self::kv(
                                     ui,
                                     halb,
@@ -1705,8 +1735,8 @@ impl App {
                                 Self::mit_hinweis(
                                     &mut neuer_hinweis,
                                     ri,
-                                    "Innenwiderstand",
-                                    RESISTANCE_HINT,
+                                    tr("Innenwiderstand", "Internal resistance"),
+                                    resistance_hint(),
                                 );
                             });
                             // Am Finger eine Zeile weniger. Die Groesse
@@ -1720,7 +1750,7 @@ impl App {
                                 Self::kv(
                                     ui,
                                     halb,
-                                    "Zelle",
+                                    tr("Zelle", "Cell"),
                                     &if empty {
                                         // Fuer einen leeren Schacht meldet das
                                         // Geraet einen Vorgabewert, keine
@@ -1730,7 +1760,7 @@ impl App {
                                         format!("{chem} {size}")
                                     },
                                 );
-                                Self::kv(ui, halb, "Punkte", &format!("{}", s.curve.len()));
+                                Self::kv(ui, halb, tr("Punkte", "Samples"), &format!("{}", s.curve.len()));
                             });
                             }
 
@@ -1738,15 +1768,15 @@ impl App {
                                 ui.add_space(4.0);
                                 let reason = s
                                     .last_result()
-                                    .map(|r| r.finish_reason.clone())
-                                    .unwrap_or_else(|| "festgehalten".to_string());
+                                    .map(|r| gespeichert(&r.finish_reason))
+                                    .unwrap_or_else(|| tr("festgehalten", "kept").to_string());
                                 ui.label(RichText::new(reason).color(ok_color()).size(10.0));
                                 if ui
-                                    .small_button("verwerfen")
+                                    .small_button(tr("verwerfen", "discard"))
                                     .on_hover_text(
-                                        "Setzt diesen Schacht zurück. Alle festgehaltenen \
+                                        tr("Setzt diesen Schacht zurück. Alle festgehaltenen \
                                          Ergebnisse dieses Schachts gehen verloren; bereits \
-                                         geschriebene Messwerte bleiben in der Datei.",
+                                         geschriebene Messwerte bleiben in der Datei.", "Resets this slot. All results kept for this slot are lost; samples already written stay in the file."),
                                     )
                                     .clicked()
                                 {
@@ -1851,7 +1881,7 @@ impl App {
             if ui
                 .add_sized(
                     [ui.available_width(), tw(26.0, 46.0)],
-                    egui::Button::new(RichText::new("Schließen").strong()),
+                    egui::Button::new(RichText::new(tr("Schließen", "Close")).strong()),
                 )
                 .clicked()
             {
@@ -1997,15 +2027,15 @@ impl App {
     fn counter_hint(eigen: f64, geraet: f64, einheit: &str, entladen: bool) -> String {
         let vz = if entladen && eigen > 0.05 { "-" } else { "" };
         let vzg = if entladen && geraet > 0.5 { "-" } else { "" };
-        let mut t = format!(
+        let mut t = tf!(
             "Eigene Rechnung {vz}{eigen:.1} {einheit}, \
-             Gerät zeigt {vzg}{geraet:.0} {einheit}."
+             Gerät zeigt {vzg}{geraet:.0} {einheit}.", "Calculated here: {vz}{eigen:.1} {einheit}, device shows {vzg}{geraet:.0} {einheit}."
         );
         if eigen > 0.5 {
-            t.push_str(&format!(" Das sind {:.0} %.", 100.0 * geraet / eigen));
+            t.push_str(&tf!(" Das sind {:.0} %.", " That is {:.0} %.", 100.0 * geraet / eigen));
         }
         t.push_str(
-            "\n\nDrei Gründe, warum das auseinandergeht:\n\n\
+            tr("\n\nDrei Gründe, warum das auseinandergeht:\n\n\
              1. Anderer Nullpunkt. Der Zähler des Geräts läuft ab dem Moment, \
              in dem das Gerät den Durchgang begonnen hat, nicht ab dem Start \
              der Aufzeichnung. Fing die Aufzeichnung später an, steht dort mehr.\n\n\
@@ -2026,7 +2056,7 @@ impl App {
              welche an der Last ankommt.\n\n\
              Spannung und Strom sind am Display des Geräts gegengeprüft und \
              stimmen mit dem überein, was hier steht. Die Abweichung liegt \
-             also im Zähler des Geräts, nicht in dieser Rechnung.",
+             also im Zähler des Geräts, nicht in dieser Rechnung.", "\n\nThree reasons why the two differ:\n\n1. Different zero point. The device's counter runs from the moment the device started the pass, not from the start of the recording. If the recording began later, the device shows more.\n\n2. The device counts low. Even with the same start it arrives at about 9 % less capacity than integrating the currents it reports itself. Over four comparable passes the ratio was 0.9102, 0.9102, 0.9103 and 0.9113 — close together, but not one fixed factor: calculating backwards, the values rule each other out. The difference therefore cannot be corrected for, which is why this display shows the number the device transmits rather than a converted one. The device also truncates its counters instead of rounding them.\n\n3. For energy, the device apparently also uses the voltage at the load, i.e. minus the drop across the internal resistance. This display uses the voltage the device reports — that is the energy the cell delivers, not the energy that arrives at the load.\n\nVoltage and current were checked against the device's display and match what is shown here. The deviation is therefore in the device's counter, not in this calculation."),
         );
         t
     }
@@ -2060,10 +2090,10 @@ impl App {
             .collect();
 
         ui.horizontal(|ui| {
-            ui.heading("Ergebnisse");
+            ui.heading(tr("Ergebnisse", "Results"));
             ui.label(
-                RichText::new(format!(
-                    "{} abgeschlossene Durchgänge",
+                RichText::new(tf!(
+                    "{} abgeschlossene Durchgänge", "{} finished passes",
                     results.len()
                 ))
                 .color(muted())
@@ -2072,8 +2102,8 @@ impl App {
         });
         ui.label(
             RichText::new(
-                "Ein Durchgang endet, wenn das Gerät umschaltet — nicht bei einer Spannung. \
-                 Die Schwellen sind reine Auswertung.",
+                tr("Ein Durchgang endet, wenn das Gerät umschaltet — nicht bei einer Spannung. \
+                 Die Schwellen sind reine Auswertung.", "A pass ends when the device switches over — not at a certain voltage. The thresholds are evaluation only."),
             )
             .color(muted())
             .size(11.0),
@@ -2089,16 +2119,16 @@ impl App {
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("Noch keine abgeschlossenen Durchgänge")
+                            RichText::new(tr("Noch keine abgeschlossenen Durchgänge", "No finished passes yet"))
                                 .strong()
                                 .size(14.0),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(
-                                "Hier steht ein Eintrag, sobald das Gerät einen Schacht \
+                                tr("Hier steht ein Eintrag, sobald das Gerät einen Schacht \
                                  umschaltet oder die Aufzeichnung beendet wird. Bis dahin \
-                                 laufen die Zahlen im Reiter „Live\".",
+                                 laufen die Zahlen im Reiter „Live\".", "An entry appears here as soon as the device switches a slot over or the recording is stopped. Until then the numbers run in the \"Live\" tab."),
                             )
                             .color(muted())
                             .size(11.0),
@@ -2116,14 +2146,14 @@ impl App {
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
                     for h in [
-                        "Kürzel",
-                        "Schacht",
-                        "Art",
-                        "Start-U",
-                        "End-U",
+                        tr("Kürzel", "Label"),
+                        tr("Schacht", "Slot"),
+                        tr("Art", "Type"),
+                        tr("Start-U", "Start V"),
+                        tr("End-U", "End V"),
                         "mAh",
                         "mWh",
-                        "Laufzeit",
+                        tr("Laufzeit", "Runtime"),
                         "Ri (mΩ)",
                     ] {
                         ui.label(RichText::new(h).color(muted()).size(11.0).strong());
@@ -2132,15 +2162,15 @@ impl App {
                     // weitere Spalten mit dem, was das Geraet gezaehlt
                     // hat.
                     if self.cfg.show_device_counter {
-                        for h in ["mAh Gerät", "mWh Gerät"] {
+                        for h in [tr("mAh Gerät", "mAh device"), tr("mWh Gerät", "mWh device")] {
                             ui.label(
                                 RichText::new(h).color(muted()).size(11.0).strong(),
                             )
                             .on_hover_text(
-                                "Der Zähler des Geräts, wie er übertragen wird — nicht \
+                                tr("Der Zähler des Geräts, wie er übertragen wird — nicht \
                                  umgerechnet. Er liegt rund 9 % unter der eigenen \
                                  Rechnung; die Spalten mAh und mWh links erklären das \
-                                 beim Zeigen.",
+                                 beim Zeigen.", "The device's own counter as transmitted — not converted. It is about 9 % below the value calculated here; hovering over the mAh and mWh columns on the left explains why."),
                             );
                         }
                     }
@@ -2158,7 +2188,7 @@ impl App {
                                 .strong(),
                         );
                     }
-                    ui.label(RichText::new("Ende").color(muted()).size(11.0).strong());
+                    ui.label(RichText::new(tr("Ende", "End")).color(muted()).size(11.0).strong());
                     ui.end_row();
 
                     for r in &results {
@@ -2171,14 +2201,14 @@ impl App {
                         ui.label(RichText::new(label).color(color));
                         ui.label(format!("{}", r.slot + 1));
                         ui.label(
-                            RichText::new(if r.discharging { "entladen" } else { "geladen" })
+                            RichText::new(if r.discharging { tr("entladen", "discharged") } else { tr("geladen", "charged") })
                                 .color(if r.discharging { SLOT_COLORS[0] } else { warn_color() }),
                         )
                         .on_hover_text(if r.discharging {
-                            "Die Schwellen rechts gelten für diesen Durchgang."
+                            tr("Die Schwellen rechts gelten für diesen Durchgang.", "The thresholds on the right apply to this pass.")
                         } else {
-                            "Beim Laden steigt die Spannung. Eine Endspannung auszuwerten \
-                             ergäbe dabei keinen Sinn, deshalb stehen dort Striche."
+                            tr("Beim Laden steigt die Spannung. Eine Endspannung auszuwerten \
+                             ergäbe dabei keinen Sinn, deshalb stehen dort Striche.", "Voltage rises while charging. Evaluating an end voltage would make no sense there, hence the dashes.")
                         });
                         ui.label(format!("{:.3} V", r.u_start_v));
                         ui.label(format!("{:.3} V", r.u_end_v));
@@ -2198,16 +2228,16 @@ impl App {
                         let luecke = {
                             let mut sagen = Vec::new();
                             if r.skipped_s >= 1.0 {
-                                sagen.push(format!(
+                                sagen.push(tf!(
                                     "{:.0} s Messlücke nicht mitgerechnet — das Gerät lief in \
-                                     der Zeit nicht.",
+                                     der Zeit nicht.", "{:.0} s gap not counted — the device was not running during that time.",
                                     r.skipped_s
                                 ));
                             }
                             if r.caught_up_s >= 1.0 {
-                                sagen.push(format!(
+                                sagen.push(tf!(
                                     "{:.0} s nach der Laufzeit des Geräts ergänzt — die Uhr \
-                                     des Rechners stand.",
+                                     des Rechners stand.", "{:.0} s added from the device's own timer — the computer's clock had stopped.",
                                     r.caught_up_s
                                 ));
                             }
@@ -2227,7 +2257,7 @@ impl App {
                         } else {
                             "–".into()
                         })
-                        .on_hover_text(RESISTANCE_HINT);
+                        .on_hover_text(resistance_hint());
                         if self.cfg.show_device_counter {
                             let vz = |w: i64| {
                                 if r.discharging && w > 0 {
@@ -2254,7 +2284,7 @@ impl App {
                                         ))
                                         .color(col),
                                     )
-                                        .on_hover_text(&cr.note);
+                                        .on_hover_text(gespeichert(&cr.note));
                                     ui.label(
                                         RichText::new(Self::mit_vorzeichen(
                                             cr.mwh,
@@ -2262,7 +2292,7 @@ impl App {
                                         ))
                                         .color(col),
                                     )
-                                        .on_hover_text(&cr.note);
+                                        .on_hover_text(gespeichert(&cr.note));
                                 }
                                 None => {
                                     ui.label("–");
@@ -2270,10 +2300,10 @@ impl App {
                                 }
                             }
                         }
-                        ui.label(RichText::new(&r.finish_reason).size(11.0))
-                            .on_hover_text(format!(
+                        ui.label(RichText::new(gespeichert(&r.finish_reason)).size(11.0))
+                            .on_hover_text(tf!(
                                 "Zum Vergleich die Zähler des Geräts: {} mAh / {} mWh.\n\
-                                 Sie sind ganzzahlig und damit grob aufgelöst.",
+                                 Sie sind ganzzahlig und damit grob aufgelöst.", "For comparison, the device's counters: {} mAh / {} mWh.\nThey are whole numbers and therefore coarse.",
                                 r.dev_capacity_mah, r.dev_energy_mwh
                             ));
                         ui.end_row();
@@ -2283,40 +2313,40 @@ impl App {
             ui.add_space(10.0);
             ui.label(
                 RichText::new(
-                    "Werte in Violett liegen unterhalb des gemessenen Bereichs und sind \
-                     hochgerechnet, nicht gemessen. Zeiger darüber halten zeigt die Begründung.",
+                    tr("Werte in Violett liegen unterhalb des gemessenen Bereichs und sind \
+                     hochgerechnet, nicht gemessen. Zeiger darüber halten zeigt die Begründung.", "Values in purple lie below the measured range and are extrapolated, not measured. Hover over them to see why."),
                 )
                 .color(muted())
                 .size(11.0),
             );
             ui.label(
                 RichText::new(
-                    "Eine Schwellenspalte kann kleiner sein als die Spalte mAh, auch wenn \
-                     die Endspannung genau der Schwelle entspricht.",
+                    tr("Eine Schwellenspalte kann kleiner sein als die Spalte mAh, auch wenn \
+                     die Endspannung genau der Schwelle entspricht.", "A threshold column can be smaller than the mAh column, even if the end voltage exactly matches the threshold."),
                 )
                 .color(muted())
                 .size(11.0),
             )
             .on_hover_text(
-                "Die Schwelle zählt bis zu dem Punkt, an dem die Spannung sie unter Last \
+                tr("Die Schwelle zählt bis zu dem Punkt, an dem die Spannung sie unter Last \
                  zum ersten Mal erreicht -- also das Ergebnis eines reinen \
                  Konstantstrom-Tests.\n\n\
                  Das Gerät hört dort aber nicht auf: es hält die Zelle auf der \
                  Endspannung und nimmt den Strom zurück. Was in diesem Nachlauf noch \
                  herauskommt, steht in der Spalte mAh, nicht in der Schwellenspalte.\n\n\
                  Beim Lauf vom 16.12.2026 waren das 841,9 mAh bis zum Erreichen von \
-                 0,90 V und 860,2 mAh einschließlich Nachlauf -- gut zwei Prozent.",
+                 0,90 V und 860,2 mAh einschließlich Nachlauf -- gut zwei Prozent.", "The threshold counts up to the point where the voltage first reaches it under load -- the result of a pure constant-current test.\n\nBut the device does not stop there: it holds the cell at the end voltage and reduces the current. Whatever still comes out in that tail is in the mAh column, not in the threshold column.\n\nIn the run of 2026-12-16 that was 841.9 mAh up to reaching 0.90 V and 860.2 mAh including the tail -- a good two percent."),
             );
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Ergebnisse woanders speichern …").clicked() {
+                if ui.button(tr("Ergebnisse woanders speichern …", "Save results elsewhere …")).clicked() {
                     want_export = true;
                 }
                 if ui
-                    .button("In die Zwischenablage")
+                    .button(tr("In die Zwischenablage", "To clipboard"))
                     .on_hover_text(
-                        "Die Tabelle als Text mit Tabulatoren — so lässt sie sich direkt                          in eine Tabellenkalkulation einfügen.",
+                        tr("Die Tabelle als Text mit Tabulatoren — so lässt sie sich direkt                          in eine Tabellenkalkulation einfügen.", "The table as tab-separated text — it can be pasted directly into a spreadsheet."),
                     )
                     .clicked()
                 {
@@ -2331,7 +2361,7 @@ impl App {
         if want_clipboard {
             let text = Self::results_as_text(&results, &cutoffs, self.cfg.decimal_comma);
             ui.ctx().copy_text(text);
-            self.status = Some("Ergebnisse in der Zwischenablage".into());
+            self.status = Some(tr("Ergebnisse in der Zwischenablage", "Results copied to clipboard").into());
         }
     }
 
@@ -2352,21 +2382,21 @@ impl App {
             }
         };
         let mut head = vec![
-            "Kürzel".to_string(),
-            "Schacht".into(),
-            "Art".into(),
-            "Start-U".into(),
-            "End-U".into(),
+            tr("Kürzel", "Label").to_string(),
+            tr("Schacht", "Slot").into(),
+            tr("Art", "Type").into(),
+            tr("Start-U", "Start V").into(),
+            tr("End-U", "End V").into(),
             "mAh".into(),
             "mWh".into(),
-            "Laufzeit".into(),
+            tr("Laufzeit", "Runtime").into(),
             "Ri (mΩ)".into(),
         ];
         for c in cutoffs {
             head.push(format!("mAh @{c:.2} V"));
             head.push(format!("mWh @{c:.2} V"));
         }
-        head.push("Ende".into());
+        head.push(tr("Ende", "End").into());
 
         let mut out = head.join("\t");
         out.push('\n');
@@ -2381,7 +2411,7 @@ impl App {
             let mut row = vec![
                 flach(&r.label),
                 (r.slot + 1).to_string(),
-                if r.discharging { "entladen" } else { "geladen" }.to_string(),
+                if r.discharging { tr("entladen", "discharged") } else { tr("geladen", "charged") }.to_string(),
                 num(format!("{:.3}", r.u_start_v)),
                 num(format!("{:.3}", r.u_end_v)),
                 num(format!("{:.1}", r.mah)),
@@ -2401,7 +2431,7 @@ impl App {
                     }
                 }
             }
-            row.push(r.finish_reason.clone());
+            row.push(gespeichert(&r.finish_reason));
             out.push_str(&row.join("\t"));
             out.push('\n');
         }
@@ -2413,7 +2443,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (results, cutoffs);
-            self.status = Some("Die Demo im Browser kann keine Dateien schreiben.".into());
+            self.status = Some(tr("Die Demo im Browser kann keine Dateien schreiben.", "The browser demo cannot write files.").into());
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.export_results_nativ(results, cutoffs);
@@ -2444,12 +2474,12 @@ impl App {
             }
         };
         self.status = match export::write_report(&dir, &report, self.cfg.decimal_comma) {
-            Ok(()) => Some(format!(
-                "Ergebnisse und {} Messreihen nach {} geschrieben",
+            Ok(()) => Some(tf!(
+                "Ergebnisse und {} Messreihen nach {} geschrieben", "Results and {} sample series written to {}",
                 results.iter().filter(|r| !r.reihe.is_empty()).count(),
                 export::pfad_kurz(&dir)
             )),
-            Err(e) => Some(format!("Speichern schlug fehl: {e}")),
+            Err(e) => Some(tf!("Speichern schlug fehl: {e}", "Saving failed: {e}")),
         };
     }
 
@@ -2477,7 +2507,7 @@ impl App {
     fn run_sidebar(&mut self, ui: &mut Ui) {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.heading("Läufe");
+            ui.heading(tr("Läufe", "Runs"));
             ui.label(
                 RichText::new(format!("{}", self.run_list.len()))
                     .color(muted())
@@ -2486,7 +2516,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .small_button("\u{21bb}")
-                    .on_hover_text("Liste neu einlesen")
+                    .on_hover_text(tr("Liste neu einlesen", "Reload the list"))
                     .clicked()
                 {
                     self.refresh_runs();
@@ -2497,7 +2527,7 @@ impl App {
         ui.add_space(4.0);
         ui.add(
             egui::TextEdit::singleline(&mut self.run_filter)
-                .hint_text("suchen \u{2026}")
+                .hint_text(tr("suchen \u{2026}", "search \u{2026}"))
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(6.0);
@@ -2528,7 +2558,7 @@ impl App {
                 if self.run_list.is_empty() {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Noch keine gespeicherten Läufe.")
+                        RichText::new(tr("Noch keine gespeicherten Läufe.", "No saved runs yet."))
                             .color(muted())
                             .size(12.0),
                     );
@@ -2537,7 +2567,7 @@ impl App {
                 if treffer.is_empty() {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Kein Lauf passt zur Suche.")
+                        RichText::new(tr("Kein Lauf passt zur Suche.", "No run matches the search."))
                             .color(muted())
                             .size(12.0),
                     );
@@ -2587,9 +2617,9 @@ impl App {
             // Messthread nach jedem fertigen Schacht -- er wuerde das
             // eben Eingetippte wortlos ueberschreiben.
             if self.aktiver_lauf().as_deref() == Some(id.as_str()) {
-                self.status = Some(format!(
+                self.status = Some(tf!(
                     "{id} wird gerade aufgezeichnet. Das Kürzel lässt sich oben \
-                     am Schacht eintragen, nicht hier."
+                     am Schacht eintragen, nicht hier.", "{id} is being recorded right now. Enter the label at the slot above, not here."
                 ));
             } else {
                 self.umbenennen_oeffnen(&id);
@@ -2601,7 +2631,7 @@ impl App {
             if ui
                 .add_enabled(
                     !self.selected_runs.is_empty(),
-                    egui::Button::new(RichText::new("Auswahl leeren").size(11.0)),
+                    egui::Button::new(RichText::new(tr("Auswahl leeren", "Clear selection")).size(11.0)),
                 )
                 .clicked()
             {
@@ -2612,12 +2642,12 @@ impl App {
                 .add_enabled(
                     !self.selected_runs.is_empty(),
                     egui::Button::new(
-                        RichText::new("Auswahl löschen")
+                        RichText::new(tr("Auswahl löschen", "Delete selected"))
                             .size(11.0)
                             .color(bad_color()),
                     ),
                 )
-                .on_hover_text("Alle angehakten Läufe löschen")
+                .on_hover_text(tr("Alle angehakten Läufe löschen", "Delete all ticked runs"))
                 .clicked()
             {
                 // Dieselbe Rueckfrage wie beim einzelnen Lauf, nur mit
@@ -2626,8 +2656,8 @@ impl App {
                 self.delete_candidates = self.ohne_aktiven(auswahl);
             }
             if ui
-                .button(RichText::new("Ordner").size(11.0))
-                .on_hover_text("Den Ordner mit den gespeicherten Läufen öffnen")
+                .button(RichText::new(tr("Ordner", "Folder")).size(11.0))
+                .on_hover_text(tr("Den Ordner mit den gespeicherten Läufen öffnen", "Open the folder with the saved runs"))
                 .clicked()
             {
                 ordner_zeigen(&mut self.status, &self.runs_dir);
@@ -2636,12 +2666,12 @@ impl App {
         if ui
             .add_enabled(
                 !self.selected_runs.is_empty(),
-                egui::Button::new(RichText::new("Messreihen erzeugen").size(11.0)),
+                egui::Button::new(RichText::new(tr("Messreihen erzeugen", "Create sample series")).size(11.0)),
             )
             .on_hover_text(
-                "Für die angehakten Läufe: je Durchgang eine CSV mit einem Messpunkt \
+                tr("Für die angehakten Läufe: je Durchgang eine CSV mit einem Messpunkt \
                  alle zehn Sekunden, abgelegt im Ordner des Laufs. Nötig nur bei \
-                 Läufen aus älteren Fassungen, neue haben sie schon.",
+                 Läufen aus älteren Fassungen, neue haben sie schon.", "For the ticked runs: one CSV per pass with one sample every ten seconds, stored in the run's folder. Only needed for runs from older versions, new ones already have them."),
             )
             .clicked()
         {
@@ -2660,12 +2690,12 @@ impl App {
         let mut fehler = Vec::new();
         for id in &laeufe {
             match crate::messreihe::nachtragen(&self.runs_dir, id, self.cfg.decimal_comma) {
-                Ok(0) => fehler.push(format!("{id}: keine passenden Messwerte")),
+                Ok(0) => fehler.push(tf!("{id}: keine passenden Messwerte", "{id}: no matching samples")),
                 Ok(n) => geschrieben += n,
                 Err(e) => fehler.push(format!("{id}: {e}")),
             }
         }
-        self.status = Some(format!("{geschrieben} Messreihen geschrieben"));
+        self.status = Some(tf!("{geschrieben} Messreihen geschrieben", "{geschrieben} sample series written"));
         if !fehler.is_empty() {
             self.compare_error = Some(fehler.join("\n"));
         }
@@ -2725,16 +2755,16 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.label(RichText::new(&r.zeit).size(12.0).strong());
                         let unten = if !r.vollstaendig {
-                            RichText::new("unvollständig")
+                            RichText::new(tr("unvollständig", "incomplete"))
                                 .size(10.0)
                                 .color(warn_color())
                         } else if r.schaechte == 0 {
-                            RichText::new("ohne Ergebnis").size(10.0).color(muted())
+                            RichText::new(tr("ohne Ergebnis", "no result")).size(10.0).color(muted())
                         } else {
                             RichText::new(format!(
                                 "{} {} · {:.0} mAh",
                                 r.schaechte,
-                                if r.schaechte == 1 { "Schacht" } else { "Schächte" },
+                                if r.schaechte == 1 { tr("Schacht", "slot") } else { tr("Schächte", "slots") },
                                 r.mah_gesamt
                             ))
                             .size(10.0)
@@ -2763,7 +2793,7 @@ impl App {
                                 .frame(false),
                             );
                             x_rect = Some(r.rect);
-                            if r.on_hover_text("Diesen Lauf löschen").clicked() {
+                            if r.on_hover_text(tr("Diesen Lauf löschen", "Delete this run")).clicked() {
                                 weg = true;
                             }
                             let st = ui.add_sized(
@@ -2775,7 +2805,7 @@ impl App {
                             );
                             stift_rect = Some(st.rect);
                             if st
-                                .on_hover_text("Kürzel und Notiz nachtragen")
+                                .on_hover_text(tr("Kürzel und Notiz nachtragen", "Add label and note"))
                                 .clicked()
                             {
                                 umbenennen = true;
@@ -2826,8 +2856,10 @@ impl App {
         };
         let heute = Local::now().date_naive();
         match (heute - d).num_days() {
-            0 => "Heute".to_string(),
-            1 => "Gestern".to_string(),
+            0 => tr("Heute", "Today").to_string(),
+            1 => tr("Gestern", "Yesterday").to_string(),
+            // Im Englischen waere 03.04. nicht eindeutig.
+            _ if crate::lang::englisch() => tag.to_string(),
             _ => format!("{:02}.{:02}.{}", d.day(), d.month(), d.year()),
         }
     }
@@ -2843,11 +2875,11 @@ impl App {
                         .iter()
                         .enumerate()
                         .map(|(i, x)| {
-                            let richtung = if x.discharging { "entladen" } else { "geladen" };
+                            let richtung = if x.discharging { tr("entladen", "discharged") } else { tr("geladen", "charged") };
                             (
                                 i,
-                                format!(
-                                    "Schacht {} \u{00b7} {richtung} \u{00b7} {:.0} mAh",
+                                tf!(
+                                    "Schacht {} \u{00b7} {richtung} \u{00b7} {:.0} mAh", "Slot {} \u{00b7} {richtung} \u{00b7} {:.0} mAh",
                                     x.slot + 1,
                                     x.mah
                                 ),
@@ -2863,7 +2895,7 @@ impl App {
                 // Ohne Bericht gibt es keine Schaechte, denen sich ein
                 // Kuerzel zuordnen liesse.
                 self.compare_error =
-                    Some(format!("{run} hat keinen Bericht zum Ändern: {e}"));
+                    Some(tf!("{run} hat keinen Bericht zum Ändern: {e}", "{run} has no report to change: {e}"));
             }
         }
     }
@@ -2879,12 +2911,12 @@ impl App {
 
         egui::Modal::new(egui::Id::unique("lauf_umbenennen")).show(ui.ctx(), |ui| {
             ui.set_width(420.0);
-            ui.heading("Kürzel nachtragen");
+            ui.heading(tr("Kürzel nachtragen", "Add labels"));
             ui.add_space(2.0);
             ui.label(RichText::new(&run).color(muted()).size(11.0));
             if !u.fassung.is_empty() {
                 ui.label(
-                    RichText::new(format!("geschrieben mit ISDT Studio {}", u.fassung))
+                    RichText::new(tf!("geschrieben mit ISDT Studio {}", "written with ISDT Studio {}", u.fassung))
                         .color(muted())
                         .size(11.0),
                 );
@@ -2893,7 +2925,7 @@ impl App {
 
             if u.labels.is_empty() {
                 ui.label(
-                    RichText::new("Dieser Lauf hat keine Ergebnisse.")
+                    RichText::new(tr("Dieser Lauf hat keine Ergebnisse.", "This run has no results."))
                         .color(muted())
                         .size(12.0),
                 );
@@ -2910,7 +2942,7 @@ impl App {
                     );
                     ui.add(
                         egui::TextEdit::singleline(text)
-                            .hint_text("z. B. GG")
+                            .hint_text(tr("z. B. GG", "e.g. GG"))
                             .char_limit(crate::config::MAX_KUERZEL)
                             .desired_width(200.0),
                     );
@@ -2918,7 +2950,7 @@ impl App {
             }
 
             ui.add_space(8.0);
-            ui.label(RichText::new("Notiz zum Lauf").size(12.0).color(muted()));
+            ui.label(RichText::new(tr("Notiz zum Lauf", "Note for this run")).size(12.0).color(muted()));
             ui.add(
                 egui::TextEdit::singleline(&mut u.notiz)
                     .desired_width(f32::INFINITY),
@@ -2927,9 +2959,9 @@ impl App {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(
-                    "Geändert werden ergebnisse.json, ergebnisse.csv und die \
+                    tr("Geändert werden ergebnisse.json, ergebnisse.csv und die \
                      Dateinamen der Messreihen. Die Messwerte selbst bleiben \
-                     unberührt.",
+                     unberührt.", "This changes ergebnisse.json, ergebnisse.csv and the file names of the sample series. The samples themselves stay untouched."),
                 )
                 .color(muted())
                 .size(11.0),
@@ -2937,10 +2969,10 @@ impl App {
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(tr("Abbrechen", "Cancel")).clicked() {
                     schliessen = true;
                 }
-                if ui.button(RichText::new("Übernehmen").strong()).clicked() {
+                if ui.button(RichText::new(tr("Übernehmen", "Apply")).strong()).clicked() {
                     sichern = true;
                 }
             });
@@ -2967,10 +2999,10 @@ impl App {
                 Ok(()) => {
                     self.refresh_runs();
                     self.reload_comparison();
-                    self.status = Some(format!("{run} geändert"));
+                    self.status = Some(tf!("{run} geändert", "{run} changed"));
                 }
                 Err(e) => {
-                    self.compare_error = Some(format!("{run} liess sich nicht ändern: {e}"));
+                    self.compare_error = Some(tf!("{run} liess sich nicht ändern: {e}", "{run} could not be changed: {e}"));
                 }
             }
             schliessen = true;
@@ -2993,8 +3025,8 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new(
-                        "Keine auswertbaren Ergebnisse in der Auswahl. \
-                         Abgebrochene Läufe haben keine.",
+                        tr("Keine auswertbaren Ergebnisse in der Auswahl. \
+                         Abgebrochene Läufe haben keine.", "No usable results in the selection. Aborted runs have none."),
                     )
                     .color(muted()),
                 );
@@ -3010,15 +3042,15 @@ impl App {
                 .spacing([16.0, 6.0])
                 .show(ui, |ui| {
                     for h in [
-                        "Kürzel",
-                        "Richtung",
-                        "Läufe",
+                        tr("Kürzel", "Label"),
+                        tr("Richtung", "Direction"),
+                        tr("Läufe", "Runs"),
                         "\u{2300} mAh",
-                        "Streuung",
-                        "schwächster",
-                        "stärkster",
+                        tr("Streuung", "Spread"),
+                        tr("schwächster", "weakest"),
+                        tr("stärkster", "strongest"),
                         "\u{2300} mWh",
-                        "\u{2300} Dauer",
+                        tr("\u{2300} Dauer", "\u{2300} duration"),
                     ] {
                         ui.label(RichText::new(h).strong().size(11.0));
                     }
@@ -3032,7 +3064,7 @@ impl App {
                     for z in &zs {
                         ui.label(RichText::new(&z.kuerzel).strong());
                         ui.label(
-                            RichText::new(if z.entladen { "entladen" } else { "geladen" })
+                            RichText::new(if z.entladen { tr("entladen", "discharged") } else { tr("geladen", "charged") })
                                 .color(muted())
                                 .size(11.0),
                         );
@@ -3051,9 +3083,9 @@ impl App {
                                     .size(11.0),
                             )
                             .on_hover_text(
-                                "Aus einem einzelnen Lauf lässt sich keine Streuung \
+                                tr("Aus einem einzelnen Lauf lässt sich keine Streuung \
                                  bestimmen. Dafür braucht es mindestens zwei Durchgänge \
-                                 mit demselben Kürzel.",
+                                 mit demselben Kürzel.", "A single run gives no spread. That takes at least two passes with the same label."),
                             ),
                         };
                         ui.label(format!("{:.0}", z.mah_min));
@@ -3067,10 +3099,10 @@ impl App {
             ui.add_space(10.0);
             ui.label(
                 RichText::new(
-                    "Die Streuung ist die Standardabweichung der Stichprobe. Zwei \
+                    tr("Die Streuung ist die Standardabweichung der Stichprobe. Zwei \
                      Kürzel unterscheiden sich erst dann belastbar, wenn ihre \
                      Mittelwerte weiter auseinanderliegen als die Streuungen breit \
-                     sind.",
+                     sind.", "The spread is the sample standard deviation. Two labels only differ reliably once their means are further apart than the spreads are wide."),
                 )
                 .color(muted())
                 .size(11.0),
@@ -3089,9 +3121,9 @@ impl App {
             return ids;
         }
         let rest: Vec<String> = ids.into_iter().filter(|x| x != &aktiv).collect();
-        self.status = Some(format!(
+        self.status = Some(tf!(
             "{aktiv} wird gerade aufgezeichnet und bleibt stehen. Erst die \
-             Aufzeichnung beenden."
+             Aufzeichnung beenden.", "{aktiv} is being recorded right now and is left alone. Stop the recording first."
         ));
         rest
     }
@@ -3126,9 +3158,9 @@ impl App {
         egui::Modal::new(egui::Id::unique("lauf_loeschen")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
             if anzahl == 1 {
-                ui.heading("Lauf löschen?");
+                ui.heading(tr("Lauf löschen?", "Delete run?"));
             } else {
-                ui.heading(format!("{anzahl} Läufe löschen?"));
+                ui.heading(tf!("{anzahl} Läufe löschen?", "Delete {anzahl} runs?"));
             }
             ui.add_space(6.0);
 
@@ -3150,26 +3182,26 @@ impl App {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(if anzahl == 1 {
-                    "Der ganze Ordner mit Messwerten und Ergebnissen wird gelöscht. \
+                    tr("Der ganze Ordner mit Messwerten und Ergebnissen wird gelöscht. \
                      Das lässt sich nicht rückgängig machen; die Dateien gehen nicht \
-                     in den Papierkorb."
+                     in den Papierkorb.", "The whole folder with samples and results will be deleted. This cannot be undone; the files do not go to the recycle bin.")
                 } else {
-                    "Alle zugehörigen Ordner mit Messwerten und Ergebnissen werden \
+                    tr("Alle zugehörigen Ordner mit Messwerten und Ergebnissen werden \
                      gelöscht. Das lässt sich nicht rückgängig machen; die Dateien \
-                     gehen nicht in den Papierkorb."
+                     gehen nicht in den Papierkorb.", "All folders belonging to these runs, with samples and results, will be deleted. This cannot be undone; the files do not go to the recycle bin.")
                 })
                 .color(muted())
                 .size(12.0),
             );
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button("Abbrechen").clicked() {
+                if ui.button(tr("Abbrechen", "Cancel")).clicked() {
                     schliessen = true;
                 }
                 let knopf = if anzahl == 1 {
-                    "Endgültig löschen".to_string()
+                    tr("Endgültig löschen", "Delete permanently").to_string()
                 } else {
-                    format!("Alle {anzahl} endgültig löschen")
+                    tf!("Alle {anzahl} endgültig löschen", "Delete all {anzahl} permanently")
                 };
                 if ui.button(RichText::new(knopf).color(bad_color())).clicked() {
                     jetzt_loeschen = true;
@@ -3178,7 +3210,7 @@ impl App {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            if ui.small_button("Ordner zeigen").clicked() {
+                            if ui.small_button(tr("Ordner zeigen", "Show folder")).clicked() {
                                 let ziel = self.runs_dir.join(&ids[0]);
                                 ordner_zeigen(&mut self.status, &ziel);
                             }
@@ -3198,13 +3230,13 @@ impl App {
             self.reload_comparison();
 
             self.status = Some(match (geloescht.len(), ids.len()) {
-                (0, _) => "Nichts gelöscht".to_string(),
-                (1, 1) => format!("Lauf {} gelöscht", ids[0]),
-                (n, _) => format!("{n} Läufe gelöscht"),
+                (0, _) => tr("Nichts gelöscht", "Nothing deleted").to_string(),
+                (1, 1) => tf!("Lauf {} gelöscht", "Run {} deleted", ids[0]),
+                (n, _) => tf!("{n} Läufe gelöscht", "{n} runs deleted"),
             });
             if !fehler.is_empty() {
-                self.compare_error = Some(format!(
-                    "{} von {} liessen sich nicht löschen — {}",
+                self.compare_error = Some(tf!(
+                    "{} von {} liessen sich nicht löschen — {}", "{} of {} could not be deleted — {}",
                     fehler.len(),
                     ids.len(),
                     fehler.join("; ")
@@ -3223,29 +3255,29 @@ impl App {
             // Ohne diesen Abstand klebt die erste Beschriftung an der
             // Trennlinie zur Liste und wird angeschnitten.
             ui.add_space(8.0);
-            ui.selectable_value(&mut self.compare_view, CompareView::Kurven, "Kurven");
+            ui.selectable_value(&mut self.compare_view, CompareView::Kurven, tr("Kurven", "Curves"));
             ui.selectable_value(
                 &mut self.compare_view,
                 CompareView::Auswertung,
-                "Auswertung",
+                tr("Auswertung", "Analysis"),
             );
             ui.separator();
             ui.add_enabled_ui(self.compare_view == CompareView::Kurven, |ui| {
-                ui.label(RichText::new("X-Achse:").color(muted()).size(11.0));
+                ui.label(RichText::new(tr("X-Achse:", "X axis:")).color(muted()).size(11.0));
             ui.selectable_value(&mut self.compare_x, XAxis::Capacity, "mAh");
             ui.selectable_value(&mut self.compare_x, XAxis::Energy, "mWh");
-            ui.selectable_value(&mut self.compare_x, XAxis::Time, "Zeit");
+            ui.selectable_value(&mut self.compare_x, XAxis::Time, tr("Zeit", "Time"));
             ui.separator();
                 if ui
-                    .button("Ansicht zurücksetzen")
-                    .on_hover_text("Zeigt wieder alle ausgewählten Kurven vollständig.")
+                    .button(tr("Ansicht zurücksetzen", "Reset view"))
+                    .on_hover_text(tr("Zeigt wieder alle ausgewählten Kurven vollständig.", "Shows all selected curves in full again."))
                     .clicked()
                 {
                     self.compare_reset = true;
                 }
                 ui.label(
                     RichText::new(
-                        "Mausrad zoomt · Ziehen verschiebt · rechte Maustaste rahmt ein",
+                        tr("Mausrad zoomt · Ziehen verschiebt · rechte Maustaste rahmt ein", "Scroll to zoom · drag to pan · right button to frame an area"),
                     )
                     .color(muted())
                     .size(10.0),
@@ -3257,7 +3289,7 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.colored_label(bad_color(), e);
-                if ui.small_button("ausblenden").clicked() {
+                if ui.small_button(tr("ausblenden", "hide")).clicked() {
                     self.compare_error = None;
                 }
             });
@@ -3267,7 +3299,7 @@ impl App {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("Links einen oder mehrere Läufe auswählen.")
+                    RichText::new(tr("Links einen oder mehrere Läufe auswählen.", "Select one or more runs on the left."))
                         .color(muted()),
                 );
             });
@@ -3287,7 +3319,7 @@ impl App {
             .height(ui.available_height().max(120.0))
             .legend(Legend::default())
             .x_axis_label(compare_x.label())
-            .y_axis_label("Spannung (V)")
+            .y_axis_label(tr("Spannung (V)", "Voltage (V)"))
             .x_axis_formatter(move |m, _| Self::x_achse(compare_x, m.value))
             .label_formatter(move |pos| {
                 use egui_plot::HoverPosition;
@@ -3351,7 +3383,7 @@ impl App {
                     // sagen, sonst stehen zwei gleich benannte Kurven
                     // nebeneinander.
                     if anzahl.get(slot).copied().unwrap_or(1) > 1 {
-                        label = format!("{label} ({}. Durchgang)", nr + 1);
+                        label = tf!("{label} ({}. Durchgang)", "{label} (pass {})", nr + 1);
                     }
                     let short: String = run_id.chars().skip(5).take(11).collect();
                     let data: Vec<[f64; 2]> = pts
@@ -3423,8 +3455,8 @@ impl App {
         }
 
         if !ohne_daten.is_empty() {
-            self.compare_error = Some(format!(
-                "Ohne verwertbare Messwerte: {}",
+            self.compare_error = Some(tf!(
+                "Ohne verwertbare Messwerte: {}", "Without usable samples: {}",
                 ohne_daten.join(", ")
             ));
         }
@@ -3467,10 +3499,10 @@ impl App {
         };
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.heading("Gerät");
+            ui.heading(tr("Gerät", "Device"));
             ui.label(
                 RichText::new(
-                    "Alles hier kommt direkt vom Gerät, ohne Umweg über isdttool.",
+                    tr("Alles hier kommt direkt vom Gerät, ohne Umweg über isdttool.", "Everything here comes straight from the device, without going through isdttool."),
                 )
                 .color(muted())
                 .size(11.0),
@@ -3481,31 +3513,31 @@ impl App {
                 .spacing([16.0, 4.0])
                 .show(ui, |ui| {
                     let rows = [
-                        ("Modell", info.model.clone()),
+                        (tr("Modell", "Model"), info.model.clone()),
                         ("Name", info.name.clone()),
                         ("Hardware", info.hardware_version.clone()),
                         ("Bootloader", info.bootloader_version.clone()),
-                        ("Anwendung", info.app_version.clone()),
-                        ("Schächte", describe_slots(&info.model, channels)),
+                        (tr("Anwendung", "Application"), info.app_version.clone()),
+                        (tr("Schächte", "Slots"), describe_slots(&info.model, channels)),
                         (
-                            "Seriennummer (USB)",
+                            tr("Seriennummer (USB)", "Serial number (USB)"),
                             if usb_serial.is_empty() {
-                                "keine".into()
+                                tr("keine", "none").into()
                             } else {
                                 usb_serial.clone()
                             },
                         ),
                         (
-                            "Seriennummer (Abfrage)",
+                            tr("Seriennummer (Abfrage)", "Serial number (queried)"),
                             serial
                                 .clone()
-                                .unwrap_or_else(|| "vom Gerät nicht unterstützt".into()),
+                                .unwrap_or_else(|| tr("vom Gerät nicht unterstützt", "not supported by the device").into()),
                         ),
                         (
-                            "Sensoren",
+                            tr("Sensoren", "Sensors"),
                             match &sensors {
                                 Some(s) => s.iter().map(|b| format!("{b:02x}")).collect(),
-                                None => "vom Gerät nicht unterstützt".into(),
+                                None => tr("vom Gerät nicht unterstützt", "not supported by the device").into(),
                             },
                         ),
                     ];
@@ -3518,23 +3550,23 @@ impl App {
 
             ui.add_space(12.0);
             ui.separator();
-            ui.label(RichText::new("Rohwerte je Schacht").strong());
+            ui.label(RichText::new(tr("Rohwerte je Schacht", "Raw values per slot")).strong());
             ui.label(
                 RichText::new(
-                    "Kapazität und Energie sind die Zähler des Geräts. Sie laufen seit \
+                    tr("Kapazität und Energie sind die Zähler des Geräts. Sie laufen seit \
                      das Gerät den Durchgang begonnen hat, nicht seit dem Start der \
                      Aufzeichnung — hier stehen deshalb meist größere Zahlen als in der \
                      Ergebnistabelle. Die Zähler der Ergebnistabelle rechnet das Programm \
-                     selbst aus Spannung, Strom und Zeit.",
+                     selbst aus Spannung, Strom und Zeit.", "Capacity and energy are the device's counters. They run from the moment the device started the pass, not from the start of the recording — so the numbers here are usually larger than in the results table. The figures in the results table are calculated by this program from voltage, current and time."),
                 )
                 .color(muted())
                 .size(11.0),
             );
             ui.label(
                 RichText::new(
-                    "Alles, was das Gerät meldet — auch die Felder, deren Bedeutung nicht \
+                    tr("Alles, was das Gerät meldet — auch die Felder, deren Bedeutung nicht \
                      gesichert ist. Zeiger über Modus und Chemie zeigt, wie sicher die \
-                     Deutung ist.",
+                     Deutung ist.", "Everything the device reports — including fields whose meaning is not certain. Hover over mode and chemistry to see how reliable the interpretation is."),
                 )
                 .color(muted())
                 .size(11.0),
@@ -3549,21 +3581,21 @@ impl App {
                         .spacing([12.0, 4.0])
                         .show(ui, |ui| {
                             for h in [
-                                "Schacht",
-                                "Modus",
-                                "Chemie",
-                                "Größe",
+                                tr("Schacht", "Slot"),
+                                tr("Modus", "Mode"),
+                                tr("Chemie", "Chemistry"),
+                                tr("Größe", "Size"),
                                 "U (V)",
                                 "I (A)",
-                                "P (roh)",
-                                "Energie (mWh)",
-                                "Kapazität (mAh)",
-                                "Zeit (s)",
+                                tr("P (roh)", "P (raw)"),
+                                tr("Energie (mWh)", "Energy (mWh)"),
+                                tr("Kapazität (mAh)", "Capacity (mAh)"),
+                                tr("Zeit (s)", "Time (s)"),
                                 "T (°C)",
-                                "T innen",
+                                tr("T innen", "T internal"),
                                 "R (mΩ)",
                                 "%",
-                                "Änderungen",
+                                tr("Änderungen", "Changes"),
                             ] {
                                 ui.label(RichText::new(h).color(muted()).size(11.0).strong());
                             }
@@ -3591,12 +3623,12 @@ impl App {
                                 ui.label(format!("{}", m.temperature_c));
                                 ui.label(format!("{}", m.internal_temperature_c));
                                 ui.label(format!("{}", m.resistance_mohm))
-                                    .on_hover_text(RESISTANCE_HINT);
+                                    .on_hover_text(resistance_hint());
                                 ui.label(format!("{}", m.progress_pct));
                                 ui.label(format!("{}", s.updates)).on_hover_text(
-                                    "Wie oft sich der gemeldete Wert seit Programmstart \
+                                    tr("Wie oft sich der gemeldete Wert seit Programmstart \
                                      geändert hat. Bei ruhenden Zellen zählt das auch das \
-                                     Rauschen der letzten Millivolt mit.",
+                                     Rauschen der letzten Millivolt mit.", "How often the reported value has changed since the program started. With resting cells this also counts noise in the last few millivolts."),
                                 );
                                 ui.end_row();
                             }
@@ -3605,12 +3637,12 @@ impl App {
 
             ui.add_space(12.0);
             ui.separator();
-            ui.label(RichText::new("Gerät umbenennen").strong());
+            ui.label(RichText::new(tr("Gerät umbenennen", "Rename device")).strong());
             ui.label(
                 RichText::new(
-                    "Höchstens 8 Zeichen, Umlaute zählen doppelt — das Gerät hat dafür \
+                    tr("Höchstens 8 Zeichen, Umlaute zählen doppelt — das Gerät hat dafür \
                      8 Byte. Es startet danach sofort neu, und die Verbindung bricht kurz \
-                     ab. Eine laufende Ladung oder Entladung geht dabei verloren.",
+                     ab. Eine laufende Ladung oder Entladung geht dabei verloren.", "At most 8 characters, accented letters count double — the device has 8 bytes for it. It restarts immediately afterwards and the connection drops briefly. A charge or discharge in progress is lost."),
                 )
                 .color(muted())
                 .size(11.0),
@@ -3618,7 +3650,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.rename_to)
-                        .hint_text("neuer Name")
+                        .hint_text(tr("neuer Name", "new name"))
                         .desired_width(140.0),
                 );
                 // Nach Byte messen, nicht nach Zeichen: genau so
@@ -3629,26 +3661,26 @@ impl App {
                         .color(if belegt > 8 { bad_color() } else { muted() })
                         .size(11.0),
                 );
-                ui.checkbox(&mut self.rename_armed, "Ich weiß, dass das Gerät neu startet");
+                ui.checkbox(&mut self.rename_armed, tr("Ich weiß, dass das Gerät neu startet", "I know that the device will restart"));
                 let can =
                     self.rename_armed && !self.rename_to.trim().is_empty() && belegt <= 8;
                 if ui
-                    .add_enabled(can, egui::Button::new("Umbenennen"))
+                    .add_enabled(can, egui::Button::new(tr("Umbenennen", "Rename")))
                     .clicked()
                 {
                     self.sampler
                         .send(Command::Rename(self.rename_to.trim().to_string()));
                     self.rename_armed = false;
-                    self.status = Some("Umbenennen gesendet — das Gerät startet neu.".into());
+                    self.status = Some(tr("Umbenennen gesendet — das Gerät startet neu.", "Rename sent — the device is restarting.").into());
                 }
             });
 
             ui.add_space(12.0);
             ui.label(
                 RichText::new(
-                    "Bewusst nicht enthalten: Wechsel in den Bootloader, Firmware schreiben \
+                    tr("Bewusst nicht enthalten: Wechsel in den Bootloader, Firmware schreiben \
                      oder prüfen und Rohbefehle. Ein Fehlgriff dort macht das Gerät \
-                     unbrauchbar, und zum Messen braucht es sie nicht.",
+                     unbrauchbar, und zum Messen braucht es sie nicht.", "Deliberately left out: entering the bootloader, writing or verifying firmware, and raw commands. One mistake there makes the device unusable, and measuring does not need them."),
                 )
                 .color(muted())
                 .size(11.0),
@@ -3674,28 +3706,32 @@ impl App {
                 ui.vertical(|ui| {
                 ui.set_max_width(breit);
                 ui.horizontal(|ui| {
-                    ui.heading("Einstellungen");
+                    ui.heading(tr("Einstellungen", "Settings"));
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             if ui
-                                .button("Auf Vorgaben zurücksetzen")
+                                .button(tr("Auf Vorgaben zurücksetzen", "Reset to defaults"))
                                 .on_hover_text(
-                                    "Setzt alles auf dieser Seite zurück. Gespeicherte \
-                                     Messungen bleiben unberührt.",
+                                    tr("Setzt alles auf dieser Seite zurück. Gespeicherte \
+                                     Messungen bleiben unberührt.", "Resets everything on this page. Saved measurements stay untouched."),
                                 )
                                 .clicked()
                             {
                                 let labels = self.cfg.labels.clone();
+                                // Die Sprache steht oben in der
+                                // Kopfzeile, nicht auf dieser Seite.
+                                let sprache = self.cfg.sprache;
                                 self.cfg = Config {
                                     labels,
+                                    sprache,
                                     ..Config::default()
                                 };
                                 self.push_all_settings();
-                                self.status = Some("Einstellungen zurückgesetzt".into());
+                                self.status = Some(tr("Einstellungen zurückgesetzt", "Settings reset").into());
                             }
                             ui.label(
-                                RichText::new("Alles hier wird sofort gespeichert")
+                                RichText::new(tr("Alles hier wird sofort gespeichert", "Everything here is saved immediately"))
                                     .color(muted())
                                     .size(11.0),
                             );
@@ -3768,22 +3804,22 @@ impl App {
 
         Self::section(
             ui,
-            "Messung",
-            "Wie oft das Gerät gefragt wird und was davon in der Datei landet.",
+            tr("Messung", "Measurement"),
+            tr("Wie oft das Gerät gefragt wird und was davon in der Datei landet.", "How often the device is queried and what ends up in the file."),
             |ui| {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::Slider::new(&mut sweep, MIN_SWEEP.as_millis() as u64..=MAX_SWEEP.as_millis() as u64)
                             .logarithmic(true)
                             .suffix(" ms")
-                            .text("Abfragetakt"),
+                            .text(tr("Abfragetakt", "Query interval")),
                     );
                     ui.add_space(8.0);
-                    for (ms, name) in [(100, "schnell"), (200, "normal"), (1000, "sparsam")] {
+                    for (ms, name) in [(100, tr("schnell", "fast")), (200, tr("normal", "normal")), (1000, tr("sparsam", "economical"))] {
                         let on = sweep == ms;
                         if ui
                             .selectable_label(on, name)
-                            .on_hover_text(format!("{ms} ms je Durchlauf"))
+                            .on_hover_text(tf!("{ms} ms je Durchlauf", "{ms} ms per sweep"))
                             .clicked()
                         {
                             sweep = ms;
@@ -3792,42 +3828,42 @@ impl App {
                 });
                 ui.label(
                     RichText::new(
-                        "Am C4 EVO gemessen: eine Schachtabfrage dauert 10 ms, ein Durchlauf \
+                        tr("Am C4 EVO gemessen: eine Schachtabfrage dauert 10 ms, ein Durchlauf \
                          über sechs Schächte 60 ms. Das Gerät erneuert seine Werte aber nur \
                          etwa einmal pro Sekunde. Schneller zu fragen liefert deshalb keine \
                          neuen Daten — es verkürzt nur die Verzögerung, mit der eine Änderung \
-                         bemerkt wird. Der Integrationsfehler häuft sich dabei nicht auf.",
+                         bemerkt wird. Der Integrationsfehler häuft sich dabei nicht auf.", "Measured on the C4 EVO: querying one slot takes 10 ms, a sweep over six slots 60 ms. But the device only refreshes its values about once per second. Asking faster therefore yields no new data — it only shortens the delay until a change is noticed. The integration error does not build up."),
                     )
                     .color(muted())
                     .size(11.0),
                 );
 
                 ui.add_space(10.0);
-                ui.checkbox(&mut only_change, "Nur aufzeichnen, wenn sich der Messwert ändert")
+                ui.checkbox(&mut only_change, tr("Nur aufzeichnen, wenn sich der Messwert ändert", "Record only when the reading changes"))
                     .on_hover_text(
-                        "Empfohlen. Sonst steht derselbe Gerätewert mehrfach in der Datei, \
-                         ohne dass dadurch mehr Information entsteht.",
+                        tr("Empfohlen. Sonst steht derselbe Gerätewert mehrfach in der Datei, \
+                         ohne dass dadurch mehr Information entsteht.", "Recommended. Otherwise the same device value appears several times in the file without adding any information."),
                     );
-                ui.checkbox(&mut idle, "Auch Schächte ohne Stromfluss aufzeichnen")
+                ui.checkbox(&mut idle, tr("Auch Schächte ohne Stromfluss aufzeichnen", "Also record slots without current"))
                     .on_hover_text(
-                        "Aus gutem Grund voreingestellt aus: eine ruhende Zelle zappelt um ein \
+                        tr("Aus gutem Grund voreingestellt aus: eine ruhende Zelle zappelt um ein \
                          paar Millivolt, und jedes Zappeln wäre eine Zeile. Über Stunden sind \
                          das Zehntausende Zeilen ohne Aussage. Die Ruhespannung vor dem Lauf \
-                         wird davon unabhängig gemerkt.",
+                         wird davon unabhängig gemerkt.", "Off by default for good reason: a resting cell jitters by a few millivolts, and every jitter would be a row. Over hours that adds up to tens of thousands of meaningless rows. The resting voltage before a run is remembered regardless."),
                     );
 
                 ui.add_space(10.0);
                 ui.separator();
                 ui.add_space(6.0);
-                ui.checkbox(&mut dev_counter, "Zähler des Geräts mit anzeigen");
+                ui.checkbox(&mut dev_counter, tr("Zähler des Geräts mit anzeigen", "Also show the device's own counters"));
                 ui.label(
                     RichText::new(
-                        "Zeigt je Schacht eine zusätzliche Zeile mit mAh und mWh, wie das \
+                        tr("Zeigt je Schacht eine zusätzliche Zeile mit mAh und mWh, wie das \
                          Gerät sie selbst zählt — nützlich, wenn die Zahl vom Display \
                          wiedergefunden werden soll. Das ist keine Umrechnung: angezeigt \
                          wird, was das Gerät überträgt. Die beiden Zahlen gehen um rund \
                          9 % auseinander; das (i) an jeder von ihnen erklärt, woher der \
-                         Unterschied kommt.",
+                         Unterschied kommt.", "Shows an extra line per slot with mAh and mWh as the device counts them — useful for finding the number from its display again. This is not a conversion: it shows what the device transmits. The two numbers differ by about 9 %; the (i) next to each explains where the difference comes from."),
                     )
                     .color(muted())
                     .size(11.0),
@@ -3861,17 +3897,17 @@ impl App {
 
         Self::section(
             ui,
-            "Automatik",
-            "Aufzeichnen, ohne daran zu denken.",
+            tr("Automatik", "Automation"),
+            tr("Aufzeichnen, ohne daran zu denken.", "Record without having to think about it."),
             |ui| {
                 ui.checkbox(
                     &mut auto_start,
-                    "Aufzeichnung starten, sobald ein Schacht Strom zieht",
+                    tr("Aufzeichnung starten, sobald ein Schacht Strom zieht", "Start recording as soon as a slot draws current"),
                 )
                 .on_hover_text(
-                    "Sobald irgendwo geladen oder entladen wird, legt das Programm von selbst \
+                    tr("Sobald irgendwo geladen oder entladen wird, legt das Programm von selbst \
                      einen Lauf an. Praktisch, wenn der Start am Gerät passiert und niemand \
-                     am Rechner sitzt.",
+                     am Rechner sitzt.", "As soon as anything charges or discharges, the program starts a run by itself. Handy when you start on the device and nobody is at the computer."),
                 );
 
                 ui.add_space(6.0);
@@ -3879,18 +3915,18 @@ impl App {
                     ui.add(
                         egui::Slider::new(&mut auto_stop, 0..=60)
                             .suffix(" min")
-                            .text("Beenden nach stromloser Zeit"),
+                            .text(tr("Beenden nach stromloser Zeit", "Stop after time without current")),
                     );
                     if auto_stop == 0 {
-                        ui.label(RichText::new("aus").color(muted()).size(11.0));
+                        ui.label(RichText::new(tr("aus", "off")).color(muted()).size(11.0));
                     }
                 });
                 ui.label(
                     RichText::new(
-                        "Fließt so lange nirgends Strom, wird der Lauf geschlossen und die \
+                        tr("Fließt so lange nirgends Strom, wird der Lauf geschlossen und die \
                          Ergebnisse geschrieben. 0 schaltet das ab. Der Lauf endet dabei \
                          sauber — die Ergebnisse stehen also auch dann in der Datei, wenn \
-                         niemand den Knopf drückt.",
+                         niemand den Knopf drückt.", "If no current flows anywhere for this long, the run is closed and the results are written. 0 turns this off. The run ends cleanly — the results are in the file even if nobody presses the button."),
                     )
                     .color(muted())
                     .size(11.0),
@@ -3900,8 +3936,8 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(
-                            "Beides an: das Programm zeichnet jeden Durchgang des Geräts von \
-                             allein auf und schließt ihn danach ab.",
+                            tr("Beides an: das Programm zeichnet jeden Durchgang des Geräts von \
+                             allein auf und schließt ihn danach ab.", "Both on: the program records every pass of the device by itself and closes it afterwards."),
                         )
                         .color(ok_color())
                         .size(11.0),
@@ -3913,23 +3949,23 @@ impl App {
                     egui::Slider::new(&mut min_run, 0.0..=10.0)
                         .fixed_decimals(1)
                         .suffix(" mAh")
-                        .text("Kleinstdurchgänge verwerfen"),
+                        .text(tr("Kleinstdurchgänge verwerfen", "Discard tiny passes")),
                 );
                 ui.label(
                     RichText::new(
-                        "Beim Einlegen einer Zelle zuckt kurz Strom, bevor das Gerät seinen \
+                        tr("Beim Einlegen einer Zelle zuckt kurz Strom, bevor das Gerät seinen \
                          Durchgang wirklich beginnt. Daraus entsteht sonst eine Ergebniszeile \
                          von unter einer Millampèrestunde. Durchgänge unterhalb dieser Grenze \
                          werden deshalb nicht festgehalten; im Protokoll steht, dass sie \
-                         verworfen wurden. 0 behält alles.",
+                         verworfen wurden. 0 behält alles.", "When a cell is inserted, current twitches briefly before the device really starts its pass. That would otherwise produce a result row of less than one milliampere-hour. Passes below this limit are therefore not kept; the log says that they were discarded. 0 keeps everything."),
                     )
                     .color(muted())
                     .size(11.0),
                 );
                 ui.label(
                     RichText::new(
-                        "Beendest du eine Aufzeichnung von Hand, gilt die Grenze nicht — dann \
-                         willst du das Ergebnis ja sehen.",
+                        tr("Beendest du eine Aufzeichnung von Hand, gilt die Grenze nicht — dann \
+                         willst du das Ergebnis ja sehen.", "If you stop a recording by hand, the limit does not apply — in that case you want to see the result."),
                     )
                     .color(muted())
                     .size(11.0),
@@ -3939,28 +3975,28 @@ impl App {
                 ui.separator();
                 ui.checkbox(
                     &mut wach,
-                    "Rechner während einer Aufzeichnung nicht einschlafen lassen",
+                    tr("Rechner während einer Aufzeichnung nicht einschlafen lassen", "Keep the computer awake during a recording"),
                 )
                 .on_hover_text(
-                    "Gilt nur, solange wirklich aufgezeichnet wird. Danach darf der Rechner \
-                     wieder von selbst einschlafen.",
+                    tr("Gilt nur, solange wirklich aufgezeichnet wird. Danach darf der Rechner \
+                     wieder von selbst einschlafen.", "Only applies while something is actually being recorded. Afterwards the computer may fall asleep by itself again."),
                 );
                 ui.label(
                     RichText::new(
-                        "Eine Entladung läuft Stunden, und in der Zeit kommt keine Eingabe \
+                        tr("Eine Entladung läuft Stunden, und in der Zeit kommt keine Eingabe \
                          — Windows legt den Rechner dann nach den eingestellten Minuten \
                          schlafen, und es wird nicht weitergezählt. Die Kurve endet mitten \
-                         in der Nacht, ohne dass etwas kaputt ist.",
+                         in der Nacht, ohne dass etwas kaputt ist.", "A discharge takes hours with no input in the meantime — Windows then puts the computer to sleep after the configured minutes and counting stops. The curve ends in the middle of the night although nothing is broken."),
                     )
                     .color(muted())
                     .size(11.0),
                 );
                 ui.label(
                     RichText::new(
-                        "Der Bildschirm darf trotzdem ausgehen — das allein stört die \
+                        tr("Der Bildschirm darf trotzdem ausgehen — das allein stört die \
                          Messung nie, weil im Hintergrund weitergezählt wird. Unter macOS \
                          und Linux greift der Schalter nicht; dort muss der Ruhezustand von \
-                         Hand abgeschaltet werden. Das Protokoll sagt, was gilt.",
+                         Hand abgeschaltet werden. Das Protokoll sagt, was gilt.", "The display may still turn off — that alone never disturbs the measurement, because counting continues in the background. On macOS and Linux this switch has no effect; there, sleep has to be disabled by hand. The log says which applies."),
                     )
                     .color(muted())
                     .size(11.0),
@@ -3994,35 +4030,35 @@ impl App {
 
         Self::section(
             ui,
-            "Auswertung",
-            "Bei welchen Spannungen die Ergebnistabelle zusätzlich nachsieht.",
+            tr("Auswertung", "Analysis"),
+            tr("Bei welchen Spannungen die Ergebnistabelle zusätzlich nachsieht.", "The voltages at which the results table takes an additional reading."),
             |ui| {
                 ui.add(
                     egui::Slider::new(&mut cutoff, 0.50..=1.60)
                         .fixed_decimals(2)
                         .suffix(" V")
-                        .text("Endspannung"),
+                        .text(tr("Endspannung", "End voltage")),
                 );
                 ui.label(
                     RichText::new(
-                        "Diese Spannung beendet nichts. Ein Durchgang endet, wenn das Gerät \
+                        tr("Diese Spannung beendet nichts. Ein Durchgang endet, wenn das Gerät \
                          selbst umschaltet — eingestellt wird das am Gerät. Der C4 EVO hält \
                          an seiner Endspannung noch eine Weile Strom, und dieser Rest gehört \
-                         zur Messung.",
+                         zur Messung.", "This voltage does not end anything. A pass ends when the device itself switches over — that is set on the device. The C4 EVO holds current for a while at its end voltage, and that remainder is part of the measurement."),
                     )
                     .color(muted())
                     .size(11.0),
                 );
 
                 ui.add_space(10.0);
-                ui.label(RichText::new("Weitere Schwellen").size(12.0));
+                ui.label(RichText::new(tr("Weitere Schwellen", "More thresholds")).size(12.0));
                 ui.horizontal_wrapped(|ui| {
                     let mut remove = None;
                     for (i, c) in list.iter().enumerate() {
                         let text = format!("{c:.2} V  ×");
                         if ui
                             .button(RichText::new(text).color(accent()).size(11.0))
-                            .on_hover_text("Entfernen")
+                            .on_hover_text(tr("Entfernen", "Remove"))
                             .clicked()
                         {
                             remove = Some(i);
@@ -4035,13 +4071,13 @@ impl App {
 
                     ui.add(
                         egui::TextEdit::singleline(&mut new_cutoff)
-                            .hint_text("z. B. 1,10")
+                            .hint_text(tr("z. B. 1,10", "e.g. 1.10"))
                             .desired_width(70.0),
                     );
                     let parsed = new_cutoff.trim().replace(',', ".").parse::<f64>().ok();
                     let valid = parsed.is_some_and(|v| (0.1..=4.5).contains(&v));
                     if ui
-                        .add_enabled(valid, egui::Button::new("Hinzufügen"))
+                        .add_enabled(valid, egui::Button::new(tr("Hinzufügen", "Add")))
                         .clicked()
                     {
                         if let Some(v) = parsed {
@@ -4052,7 +4088,7 @@ impl App {
                     }
                     if !new_cutoff.trim().is_empty() && !valid {
                         ui.label(
-                            RichText::new("Zahl zwischen 0,1 und 4,5")
+                            RichText::new(tr("Zahl zwischen 0,1 und 4,5", "Number between 0.1 and 4.5"))
                                 .color(bad_color())
                                 .size(11.0),
                         );
@@ -4060,11 +4096,11 @@ impl App {
                 });
                 ui.label(
                     RichText::new(
-                        "Die Ergebnistabelle weist für jede Schwelle aus, wie viel bis dahin \
+                        tr("Die Ergebnistabelle weist für jede Schwelle aus, wie viel bis dahin \
                          herausgekommen war. So lassen sich Zellen vergleichen, die an \
                          verschiedenen Endspannungen gemessen wurden. Liegt eine Schwelle \
                          unterhalb des gemessenen Bereichs, wird hochgerechnet und das auch \
-                         so gekennzeichnet.",
+                         so gekennzeichnet.", "For each threshold, the results table shows how much had come out by then. That makes cells comparable that were measured to different end voltages. If a threshold lies below the measured range, the value is extrapolated and marked as such."),
                     )
                     .color(muted())
                     .size(11.0),
@@ -4092,27 +4128,27 @@ impl App {
 
         let pick = Self::section(
             ui,
-            "Dateien",
-            "Wie die Messwerte geschrieben werden und wohin.",
+            tr("Dateien", "Files"),
+            tr("Wie die Messwerte geschrieben werden und wohin.", "How the samples are written, and where to."),
             |ui| {
-                ui.checkbox(&mut comma, "Zahlen mit Komma statt Punkt schreiben")
+                ui.checkbox(&mut comma, tr("Zahlen mit Komma statt Punkt schreiben", "Write numbers with a comma instead of a point"))
                     .on_hover_text(
-                        "Deutsches Excel liest eine Spalte mit Dezimalpunkt als Text und \
+                        tr("Deutsches Excel liest eine Spalte mit Dezimalpunkt als Text und \
                          rechnet dann nicht damit. Zeitstempel bleiben unberührt. Wirkt ab \
-                         dem nächsten Lauf.",
+                         dem nächsten Lauf.", "German Excel reads a column with decimal points as text and then does not calculate with it. Timestamps stay untouched. Takes effect from the next run."),
                     );
                 ui.label(
                     RichText::new(if comma {
-                        "Beispiel: 1,398 statt 1.398 — getrennt wird weiterhin mit Semikolon."
+                        tr("Beispiel: 1,398 statt 1.398 — getrennt wird weiterhin mit Semikolon.", "Example: 1,398 instead of 1.398 — fields are still separated by semicolons.")
                     } else {
-                        "Beispiel: 1.398 — so erwarten es die meisten Auswerteprogramme."
+                        tr("Beispiel: 1.398 — so erwarten es die meisten Auswerteprogramme.", "Example: 1.398 — what most analysis programs expect.")
                     })
                     .color(muted())
                     .size(11.0),
                 );
 
                 ui.add_space(10.0);
-                ui.label(RichText::new("Speicherort").size(12.0));
+                ui.label(RichText::new(tr("Speicherort", "Storage location")).size(12.0));
                 ui.horizontal(|ui| {
                     // Gekuerzt, nicht vollstaendig: hier stand der
                     // Heimatordner mit dem Benutzernamen darin, und
@@ -4127,11 +4163,11 @@ impl App {
                     .on_hover_text(export::pfad_kurz(&runs_dir));
                 });
                 ui.horizontal(|ui| {
-                    let open = ui.button("Ordner öffnen").clicked();
+                    let open = ui.button(tr("Ordner öffnen", "Open folder")).clicked();
                     if open {
                         ordner_zeigen(&mut self.status, &runs_dir);
                     }
-                    ui.button("Anderen Ordner wählen …").clicked()
+                    ui.button(tr("Anderen Ordner wählen …", "Choose another folder …")).clicked()
                 })
                 .inner
             },
@@ -4146,7 +4182,7 @@ impl App {
             self.speicherort_waehlen();
             #[cfg(target_arch = "wasm32")]
             {
-                self.status = Some("Die Demo im Browser hat keinen Speicherort.".into());
+                self.status = Some(tr("Die Demo im Browser hat keinen Speicherort.", "The browser demo has no storage location.").into());
             }
         }
     }
@@ -4155,7 +4191,7 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     fn speicherort_waehlen(&mut self) {
         if let Some(dir) = rfd::FileDialog::new()
-            .set_title("Wohin die Messungen gespeichert werden")
+            .set_title(tr("Wohin die Messungen gespeichert werden", "Where the measurements are saved"))
             .pick_folder()
         {
             self.runs_dir = dir.clone();
@@ -4165,7 +4201,7 @@ impl App {
             self.cfg.runs_dir = dir.to_string_lossy().into_owned();
             self.refresh_runs();
             self.sampler.send(Command::SetRunsDir(dir));
-            self.status = Some("Neuer Speicherort gilt ab dem nächsten Lauf".into());
+            self.status = Some(tr("Neuer Speicherort gilt ab dem nächsten Lauf", "New storage location applies from the next run").into());
         }
     }
 
@@ -4176,21 +4212,21 @@ impl App {
         let mut rounded = self.cfg.rounded;
         let mut beruehrung = self.cfg.touch;
 
-        Self::section(ui, "Aussehen", "Gilt sofort und bleibt gespeichert.", |ui| {
+        Self::section(ui, tr("Aussehen", "Appearance"), tr("Gilt sofort und bleibt gespeichert.", "Applies immediately and is remembered."), |ui| {
             ui.horizontal(|ui| {
-                ui.label("Thema");
+                ui.label(tr("Thema", "Theme"));
                 ui.add_space(8.0);
-                if ui.selectable_label(!light, "Dunkel").clicked() {
+                if ui.selectable_label(!light, tr("Dunkel", "Dark")).clicked() {
                     light = false;
                 }
-                if ui.selectable_label(light, "Hell").clicked() {
+                if ui.selectable_label(light, tr("Hell", "Light")).clicked() {
                     light = true;
                 }
             });
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label("Akzentfarbe");
+                ui.label(tr("Akzentfarbe", "Accent colour"));
                 ui.add_space(8.0);
                 for a in Accent::ALL {
                     let [r, g, b] = a.rgb();
@@ -4217,27 +4253,27 @@ impl App {
             ui.add(
                 egui::Slider::new(&mut scale, 0.8..=2.0)
                     .fixed_decimals(2)
-                    .text("Oberflächengröße"),
+                    .text(tr("Oberflächengröße", "Interface size")),
             )
             .on_hover_text(
-                "Vergrößert Schrift und Bedienelemente zusammen. Nützlich an einem weit \
-                 entfernten Bildschirm oder bei hoher Auflösung.",
+                tr("Vergrößert Schrift und Bedienelemente zusammen. Nützlich an einem weit \
+                 entfernten Bildschirm oder bei hoher Auflösung.", "Enlarges text and controls together. Useful on a distant screen or at high resolution."),
             );
 
-            ui.checkbox(&mut rounded, "Abgerundete Ecken");
+            ui.checkbox(&mut rounded, tr("Abgerundete Ecken", "Rounded corners"));
 
             ui.add_space(10.0);
             ui.separator();
             ui.add_space(6.0);
-            ui.checkbox(&mut beruehrung, "Touch-Modus");
+            ui.checkbox(&mut beruehrung, tr("Touch-Modus", "Touch mode"));
             ui.label(
                 RichText::new(
-                    "Für einen Bildschirm, der mit dem Finger bedient wird. Größere \
+                    tr("Für einen Bildschirm, der mit dem Finger bedient wird. Größere \
                      Schaltflächen und Zahlen, breitere Bildlaufleisten, je Schacht eine \
                      Zeile weniger. Erklärungen erscheinen dann beim Antippen statt beim \
                      Zeigen mit der Maus -- auf einem Berührungsbildschirm gibt es kein \
                      Schweben, und alles, was nur im Hinweisfeld steht, wäre dort nicht \
-                     erreichbar.",
+                     erreichbar.", "For a screen operated by finger. Larger buttons and numbers, wider scroll bars, one line less per slot. Explanations then appear on tapping instead of hovering -- a touch screen has no hover, and anything that is only in a tooltip would be out of reach there."),
                 )
                 .color(muted())
                 .size(11.0),
@@ -4246,9 +4282,9 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Tipp: Mit der Oberflächengröße oben lässt sich zusätzlich alles \
+                        tr("Tipp: Mit der Oberflächengröße oben lässt sich zusätzlich alles \
                          vergrößern. 1,20 bis 1,40 ist an einem Kassenbildschirm meist \
-                         angenehm.",
+                         angenehm.", "Tip: the interface size above enlarges everything further. 1.20 to 1.40 is usually comfortable on a point-of-sale screen."),
                     )
                     .color(accent())
                     .size(11.0),
@@ -4282,20 +4318,20 @@ impl App {
     fn setting_keys(&mut self, ui: &mut Ui) {
         Self::section(
             ui,
-            "Tastenkürzel",
-            "Gelten, solange kein Eingabefeld den Fokus hat.",
+            tr("Tastenkürzel", "Keyboard shortcuts"),
+            tr("Gelten, solange kein Eingabefeld den Fokus hat.", "Active as long as no input field has the focus."),
             |ui| {
                 egui::Grid::new("keys")
                     .num_columns(2)
                     .spacing([18.0, 4.0])
                     .show(ui, |ui| {
                         for (key, what) in [
-                            ("Leertaste", "Aufzeichnung starten oder beenden"),
-                            ("1 … 5", "Zwischen den Reitern wechseln"),
-                            ("F5", "Neu mit dem Gerät verbinden"),
-                            ("Mausrad über dem Graphen", "Hinein- und herauszoomen"),
-                            ("Ziehen im Graphen", "Ausschnitt verschieben"),
-                            ("Rechte Maustaste im Graphen", "Bereich einrahmen"),
+                            (tr("Leertaste", "Space"), tr("Aufzeichnung starten oder beenden", "Start or stop the recording")),
+                            ("1 … 5", tr("Zwischen den Reitern wechseln", "Switch between the tabs")),
+                            ("F5", tr("Neu mit dem Gerät verbinden", "Reconnect to the device")),
+                            (tr("Mausrad über dem Graphen", "Mouse wheel over the graph"), tr("Hinein- und herauszoomen", "Zoom in and out")),
+                            (tr("Ziehen im Graphen", "Drag in the graph"), tr("Ausschnitt verschieben", "Pan the view")),
+                            (tr("Rechte Maustaste im Graphen", "Right mouse button in the graph"), tr("Bereich einrahmen", "Frame an area")),
                         ] {
                             ui.label(RichText::new(key).strong().size(12.0));
                             ui.label(RichText::new(what).color(muted()).size(12.0));
@@ -4311,9 +4347,9 @@ impl App {
             let st = self.sampler.state.lock().unwrap();
             st.log.iter().rev().take(200).cloned().collect()
         };
-        Self::section(ui, "Protokoll", "Was das Programm zuletzt getan hat.", |ui| {
+        Self::section(ui, tr("Protokoll", "Log"), tr("Was das Programm zuletzt getan hat.", "What the program did most recently."), |ui| {
             if lines.is_empty() {
-                ui.label(RichText::new("Noch nichts.").color(muted()).size(11.0));
+                ui.label(RichText::new(tr("Noch nichts.", "Nothing yet.")).color(muted()).size(11.0));
                 return;
             }
             egui::ScrollArea::vertical()
@@ -4508,8 +4544,8 @@ fn ausduennen(pts: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
 /// Benutzernamen in den Raum stellt.
 fn ordner_zeigen(status: &mut Option<String>, path: &PathBuf) {
     if let Err(e) = open_folder(path) {
-        *status = Some(format!(
-            "Der Ordner liess sich nicht öffnen ({e}). Er liegt unter {}",
+        *status = Some(tf!(
+            "Der Ordner liess sich nicht öffnen ({e}). Er liegt unter {}", "The folder could not be opened ({e}). It is at {}",
             export::pfad_kurz(path)
         ));
     }

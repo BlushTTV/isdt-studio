@@ -13,6 +13,7 @@
 //! Fortschritt treibt [`Sampler::tick`], das einmal je Bild aufgerufen
 //! wird -- einen Hintergrund-Thread gibt es im Browser nicht.
 
+use crate::lang::tr;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -63,8 +64,14 @@ pub fn lauf_kennungen() -> Vec<String> {
 pub fn lauf_bericht(id: &str) -> anyhow::Result<crate::export::RunReport> {
     laeufe()
         .get(id)
-        .map(|l| l.report.clone())
-        .ok_or_else(|| anyhow::anyhow!("{id} gehoert nicht zur Demo"))
+        .map(|l| {
+            let mut r = l.report.clone();
+            if crate::lang::englisch() && r.note.starts_with("Demo-Daten") {
+                r.note = "Demo data: real measurement, labels added afterwards.".into();
+            }
+            r
+        })
+        .ok_or_else(|| anyhow::anyhow!(tf!("{id} gehoert nicht zur Demo", "{id} is not part of the demo")))
 }
 
 /// Die Kurven eines eingebetteten Laufs, je Schacht.
@@ -138,7 +145,7 @@ impl Sampler {
         st.info.hardware_version = "1.0.0.4".into();
         st.info.app_version = "2.0.0.3".into();
         st.log.push_back(
-            "Demo im Browser: aufgezeichneter Lauf vom 18.12.2026, kein Gerät angeschlossen."
+            tr("Demo im Browser: aufgezeichneter Lauf vom 18.12.2026, kein Gerät angeschlossen.", "Browser demo: recorded run of 2026-12-18, no device connected.")
                 .into(),
         );
         st.log_seq += 1;
@@ -181,7 +188,7 @@ impl Sampler {
             Command::SetAutoStart(v) => st.auto_start = v,
             Command::SetAutoStop(v) => st.auto_stop_min = v,
             Command::StartRun { .. } | Command::StopRun => {
-                st.log.push_back("In der Demo wird nicht aufgezeichnet.".into());
+                st.log.push_back(tr("In der Demo wird nicht aufgezeichnet.", "Nothing is recorded in the demo.").into());
                 st.log_seq += 1;
             }
             _ => {}
@@ -317,7 +324,7 @@ fn ergebnis(r: &RohSchacht, slot: &SlotState, letzter: [f64; 5]) -> SlotResult {
         runtime_s: t,
         samples: slot.samples.len(),
         finished_at: "Demo".into(),
-        finish_reason: "Gerät beendete den Durchgang (Modus 7: entladen fertig)".into(),
+        finish_reason: tr("Gerät beendete den Durchgang (Modus 7: entladen fertig)", "Device ended the pass (mode 7: discharged, done)").into(),
         chemistry: r.chemie.clone(),
         size: r.groesse.clone(),
         // Aus dem Schacht, nicht aus den eingebetteten Daten: so

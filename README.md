@@ -25,7 +25,8 @@
 
 Das Programm spricht das Gerät direkt über USB-HID an — isdttool, Python oder
 ein Browser werden nicht gebraucht. Entwickelt und geprüft am **ISDT C4 EVO**
-(Hardware 1.0.0.4, Firmware 2.0.0.3).
+(Hardware 1.0.0.4, Firmware 2.0.0.3). Die Oberfläche gibt es auf Deutsch und
+Englisch, umschaltbar oben in der Kopfzeile mit **DE / EN**.
 
 ---
 
@@ -477,7 +478,7 @@ diesem Fall kerngesund aus.
 cargo test
 ```
 
-133 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
+135 Tests, darunter Rahmen und Messwerte gegen echte Mitschnitte vom Gerät, die
 Integration samt Sperre gegen den Reststrom, der vollständige Lebenslauf eines
 Mitschnitts und das Einfangen von Unsinn in der Einstellungsdatei — bis hin zu
 einer Fenstergröße, die niemand mehr greifen könnte.
@@ -626,7 +627,8 @@ Inhabern.
 
 The program talks to the device directly over USB-HID — no isdttool, no Python,
 no browser. Developed and verified on the **ISDT C4 EVO** (hardware 1.0.0.4,
-firmware 2.0.0.3). The interface and all program output are in German.
+firmware 2.0.0.3). The interface is available in German and English: use the
+**DE / EN** switch in the header.
 
 ---
 
@@ -763,9 +765,23 @@ One folder per run, holding these files:
   counted by the charger itself (`dev_…`), internal resistance and internal
   temperature, one sample every ten seconds
 
-These series need **no running recording**: *Ergebnisse woanders speichern …*
+File names and column headers are German in both languages, so that a run
+stays readable no matter which language it was recorded in:
+
+| Column | Meaning |
+|---|---|
+| `kuerzel`, `schacht`, `art` | label, slot, type (`entladen` = discharged, `geladen` = charged) |
+| `spannung_v`, `strom_a`, `leistung_mw` | voltage, current, power |
+| `start_spannung_v`, `start_spannung_last_v`, `end_spannung_v` | start voltage at rest, start voltage under load, end voltage |
+| `laufzeit_s`, `messpunkte`, `grund` | runtime, number of samples, why the pass ended |
+| `temperatur_c`, `innentemperatur_c`, `widerstand_mohm` | cell temperature, device temperature, internal resistance |
+| `dev_kapazitaet_mah`, `dev_energie_mwh` | the charger's own counters |
+| `luecke_s`, `nachgetragen_s` | gap not counted, time added from the charger's timer |
+| `mah_1.00V`, `mwh_1.00V`, `geschaetzt_1.00V` | up to that threshold; estimated yes/no (`ja`/`nein`) |
+
+These series need **no running recording**: *Save results elsewhere …*
 (export results) puts them next to the two result files. For runs from older
-versions, *Vergleich → Messreihen erzeugen* builds them from `messwerte.csv`.
+versions, *Compare → Create sample series* builds them from `messwerte.csv`.
 
 Besides the charger's firmware (`app_version`), `ergebnisse.json` also records
 the version of the program that wrote the run (`studio_version`), so you can
@@ -1067,7 +1083,7 @@ perfectly healthy in exactly that case.
 cargo test
 ```
 
-133 tests, among them framing and samples against real captures from the device,
+135 tests, among them framing and samples against real captures from the device,
 the integration including the lock against residual current, the complete life
 cycle of a recording, and the catching of nonsense in the settings file — down
 to a window size nobody could grab any more.

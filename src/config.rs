@@ -6,6 +6,7 @@
 //! Vorgaben ersetzt. Eine Einstellung, die beim naechsten Start wieder
 //! weg waere, ist keine Einstellung.
 
+use crate::lang::tr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -41,12 +42,12 @@ impl Accent {
 
     pub fn name(self) -> &'static str {
         match self {
-            Accent::Blau => "Blau",
-            Accent::Gruen => "Grün",
-            Accent::Bernstein => "Bernstein",
-            Accent::Violett => "Violett",
-            Accent::Tuerkis => "Türkis",
-            Accent::Rosa => "Rosa",
+            Accent::Blau => tr("Blau", "Blue"),
+            Accent::Gruen => tr("Grün", "Green"),
+            Accent::Bernstein => tr("Bernstein", "Amber"),
+            Accent::Violett => tr("Violett", "Purple"),
+            Accent::Tuerkis => tr("Türkis", "Turquoise"),
+            Accent::Rosa => tr("Rosa", "Pink"),
         }
     }
 
@@ -104,6 +105,8 @@ pub struct Config {
     pub decimal_comma: bool,
 
     // -- Aussehen --
+    /// Sprache der Oberflaeche.
+    pub sprache: crate::lang::Sprache,
     pub light_theme: bool,
     pub accent: Accent,
     /// Schriftgroesse als Faktor, 1.0 ist die Vorgabe.
@@ -182,6 +185,7 @@ impl Default for Config {
             auto_start: false,
             auto_stop_min: 5,
             decimal_comma: false,
+            sprache: Default::default(),
             light_theme: false,
             accent: Accent::Blau,
             font_scale: 1.0,
@@ -384,6 +388,20 @@ mod tests {
     }
 
     #[test]
+    fn einstellungen_ohne_sprache_bleiben_deutsch_und_vollstaendig() {
+        // So sieht die Datei jedes Nutzers vor dieser Fassung aus.
+        let c: Config = serde_json::from_str(r#"{"cutoff_v":1.1,"auto_start":true}"#).unwrap();
+        assert_eq!(c.sprache, crate::lang::Sprache::De);
+        assert!(c.auto_start && c.cutoff_v == 1.1);
+        let json = serde_json::to_string(&Config {
+            sprache: crate::lang::Sprache::En,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(json.contains(r#""sprache":"en""#), "{json}");
+    }
+
+    #[test]
     fn gespeichertes_kommt_unveraendert_zurueck() {
         let dir = std::env::temp_dir().join(format!("isdt-cfg-rt-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -394,6 +412,7 @@ mod tests {
             decimal_comma: true,
             accent: Accent::Tuerkis,
             light_theme: true,
+            sprache: crate::lang::Sprache::En,
             ..Default::default()
         };
         c.labels[2] = "VMP".into();

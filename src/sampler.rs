@@ -19,6 +19,8 @@
 //! benachbarter Intervalle heben sich gegenseitig auf, uebrig bleibt
 //! hoechstens eine Abfrageperiode am Anfang und am Ende des Laufs.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::lang::tr;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
@@ -447,21 +449,21 @@ impl SlotState {
     fn luecken_hinweis(&self) -> String {
         let mut teile = Vec::new();
         if self.skipped_s >= 1.0 {
-            teile.push(format!(
-                "{:.0} s Messlücke nicht mitgerechnet, das Gerät lief in der Zeit nicht",
+            teile.push(tf!(
+                "{:.0} s Messlücke nicht mitgerechnet, das Gerät lief in der Zeit nicht", "{:.0} s gap not counted, the device was not running during that time",
                 self.skipped_s
             ));
         }
         if self.caught_up_s >= 1.0 {
-            teile.push(format!(
-                "{:.0} s nach der Laufzeit des Geräts ergänzt, die Uhr des Rechners stand",
+            teile.push(tf!(
+                "{:.0} s nach der Laufzeit des Geräts ergänzt, die Uhr des Rechners stand", "{:.0} s added from the device's own timer, the computer's clock had stopped",
                 self.caught_up_s
             ));
         }
         if teile.is_empty() {
             return String::new();
         }
-        format!(" — Achtung: {}", teile.join("; "))
+        tf!(" — Achtung: {}", " — Warning: {}", teile.join("; "))
     }
 
     /// Schliesst den Durchgang ab. Gibt zurueck, ob ein Ergebnis
@@ -715,7 +717,7 @@ impl Sampler {
         let handle = thread::Builder::new()
             .name("isdt-sampler".into())
             .spawn(move || run_loop(worker_state, rx))
-            .expect("Sampler-Thread liess sich nicht starten");
+            .expect(tr("Sampler-Thread liess sich nicht starten", "Could not start the sampler thread"));
         Self {
             state,
             tx,
@@ -791,11 +793,11 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
                     let mut st = state.lock().unwrap();
                     st.connected = true;
                     st.error = None;
-                    st.log(format!(
-                        "Verbunden mit {} als {} ({} Schächte, FW {})",
+                    st.log(tf!(
+                        "Verbunden mit {} als {} ({} Schächte, FW {})", "Connected to {} as {} ({} slots, FW {})",
                         label,
                         if info.model.is_empty() {
-                            "Ladegerät"
+                            tr("Ladegerät", "charger")
                         } else {
                             &info.model
                         },
@@ -835,7 +837,7 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
                 Err(e) => {
                     let mut st = state.lock().unwrap();
                     if st.connected || st.error.is_none() {
-                        st.log(format!("Nicht verbunden: {e}"));
+                        st.log(tf!("Nicht verbunden: {e}", "Not connected: {e}"));
                     }
                     st.connected = false;
                     st.error = Some(e.to_string());
@@ -890,7 +892,7 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
             let mut st = state.lock().unwrap();
             st.connected = false;
             st.error = Some(err.clone());
-            st.log(format!("Verbindung verloren: {err}"));
+            st.log(tf!("Verbindung verloren: {err}", "Connection lost: {err}"));
             drop(st);
             thread::sleep(Duration::from_millis(1000));
             continue;
@@ -918,12 +920,12 @@ fn run_loop(state: Arc<Mutex<AppState>>, rx: Receiver<Command>) {
                 st.geraet_steht = steht;
                 if steht {
                     st.log(
-                        "Achtung: Das Gerät meldet seit über einer Minute keinen neuen \
-                         Wert. Aufzeichnung läuft weiter, es kommt aber nichts an."
+                        tr("Achtung: Das Gerät meldet seit über einer Minute keinen neuen \
+                         Wert. Aufzeichnung läuft weiter, es kommt aber nichts an.", "Warning: the device has not reported a new value for over a minute. The recording continues, but nothing is arriving.")
                             .to_string(),
                     );
                 } else {
-                    st.log("Das Gerät meldet wieder neue Werte.".to_string());
+                    st.log(tr("Das Gerät meldet wieder neue Werte.", "The device is reporting new values again.").to_string());
                 }
             }
         }
@@ -1076,23 +1078,23 @@ fn process_readings(
                 // ein neuer faengt an. Beide bleiben erhalten.
                 if slot.phase == Phase::Running && slot.discharging != m.is_discharging() {
                     let auf = if m.is_discharging() {
-                        "Entladen"
+                        tr("Entladen", "discharging")
                     } else {
-                        "Laden"
+                        tr("Laden", "charging")
                     };
                     let gezaehlt =
-                        slot.finish(format!("Gerät schaltete auf {auf} um"), cutoffs, min_run_mah);
+                        slot.finish(tf!("Gerät schaltete auf {auf} um", "Device switched to {auf}"), cutoffs, min_run_mah);
                     messages.push(if gezaehlt {
-                        format!(
-                            "Schacht {} fertig: {:.0} mAh / {:.0} mWh — Gerät schaltete auf {auf} um{}",
+                        tf!(
+                            "Schacht {} fertig: {:.0} mAh / {:.0} mWh — Gerät schaltete auf {auf} um{}", "Slot {} done: {:.0} mAh / {:.0} mWh — device switched to {auf}{}",
                             ch + 1,
                             slot.mah,
                             slot.mwh,
                             slot.luecken_hinweis()
                         )
                     } else {
-                        format!(
-                            "Schacht {} verworfen: nur {:.1} mAh, das war das Einlegen",
+                        tf!(
+                            "Schacht {} verworfen: nur {:.1} mAh, das war das Einlegen", "Slot {} discarded: only {:.1} mAh, that was the cell being inserted",
                             ch + 1,
                             slot.mah
                         )
@@ -1106,13 +1108,13 @@ fn process_readings(
 
                 if slot.phase != Phase::Running {
                     slot.begin(&m, at);
-                    messages.push(format!(
-                        "Schacht {} {}",
+                    messages.push(tf!(
+                        "Schacht {} {}", "Slot {} is {}",
                         ch + 1,
                         if m.is_discharging() {
-                            "entlädt"
+                            tr("entlädt", "discharging")
                         } else {
-                            "lädt"
+                            tr("lädt", "charging")
                         }
                     ));
                 }
@@ -1123,26 +1125,22 @@ fn process_readings(
                     // eine Weile wegbleibt, ist der Durchgang vorbei.
                     let since = *slot.inactive_since.get_or_insert(at);
                     if at.duration_since(since) >= FINISH_AFTER {
-                        let (mode, _) = m.mode_text();
                         let gezaehlt = slot.finish(
-                            format!(
-                                "Gerät beendete den Durchgang (Modus {}: {})",
-                                m.mode_id, mode
-                            ),
+                            crate::lang::modus_ende(m.mode_id),
                             cutoffs,
                             min_run_mah,
                         );
                         messages.push(if gezaehlt {
-                            format!(
-                                "Schacht {} fertig: {:.0} mAh / {:.0} mWh{}",
+                            tf!(
+                                "Schacht {} fertig: {:.0} mAh / {:.0} mWh{}", "Slot {} done: {:.0} mAh / {:.0} mWh{}",
                                 ch + 1,
                                 slot.mah,
                                 slot.mwh,
                                 slot.luecken_hinweis()
                             )
                         } else {
-                            format!(
-                                "Schacht {} verworfen: nur {:.1} mAh, das war das Einlegen",
+                            tf!(
+                                "Schacht {} verworfen: nur {:.1} mAh, das war das Einlegen", "Slot {} discarded: only {:.1} mAh, that was the cell being inserted",
                                 ch + 1,
                                 slot.mah
                             )
@@ -1202,9 +1200,9 @@ fn process_readings(
             // Nur beim ersten Mal, sonst steht das Protokoll voll.
             if !st.schreibfehler_gemeldet {
                 st.schreibfehler_gemeldet = true;
-                st.log(format!(
+                st.log(tf!(
                     "Achtung: Messwerte liessen sich nicht schreiben — {e}. \
-                     Die Aufzeichnung ist ab hier lückenhaft."
+                     Die Aufzeichnung ist ab hier lückenhaft.", "Warning: samples could not be written — {e}. The recording has gaps from here on."
                 ));
             }
         }
@@ -1282,7 +1280,7 @@ fn save_report(state: &Arc<Mutex<AppState>>, writer: &Option<RunWriter>) {
         state
             .lock()
             .unwrap()
-            .log(format!("Achtung: Ergebnisse unvollständig gespeichert — {e}"));
+            .log(tf!("Achtung: Ergebnisse unvollständig gespeichert — {e}", "Warning: results not completely saved — {e}"));
     }
 }
 
@@ -1329,20 +1327,20 @@ fn wachzustand_nachfuehren(state: &Arc<Mutex<AppState>>) {
     let geklappt = crate::power::wach_halten(soll);
     if soll {
         if geklappt {
-            st.log(format!(
-                "Der Rechner wird bis zum Ende der Aufzeichnung am Einschlafen {}",
-                "gehindert. Der Bildschirm darf ausgehen."
+            st.log(tf!(
+                "Der Rechner wird bis zum Ende der Aufzeichnung am Einschlafen {}", "The computer is kept awake until the recording ends. {}",
+                tr("gehindert. Der Bildschirm darf ausgehen.", "The display may turn off.")
             ));
         } else {
             // Nicht verschweigen: sonst verlaesst sich jemand darauf.
-            st.log(format!(
-                "Achtung: Der Rechner liess sich nicht am Einschlafen hindern. {}{}",
-                "Schläft er während der Aufzeichnung ein, wird nicht gezählt. ",
-                "Ruhezustand bitte von Hand abschalten."
+            st.log(tf!(
+                "Achtung: Der Rechner liess sich nicht am Einschlafen hindern. {}{}", "Warning: the computer could not be kept awake. {}{}",
+                tr("Schläft er während der Aufzeichnung ein, wird nicht gezählt. ", "If it falls asleep during the recording, nothing is counted. "),
+                tr("Ruhezustand bitte von Hand abschalten.", "Please disable sleep by hand.")
             ));
         }
     } else if st.awake_held {
-        st.log("Der Rechner darf wieder einschlafen.".to_string());
+        st.log(tr("Der Rechner darf wieder einschlafen.", "The computer may fall asleep again.").to_string());
     }
     st.awake_held = soll && geklappt;
 }
@@ -1383,16 +1381,16 @@ fn start_run(
             });
             st.stats.samples_recorded = 0;
             st.log(if automatic {
-                format!("Aufzeichnung {id} startete von selbst: ein Schacht zieht Strom")
+                tf!("Aufzeichnung {id} startete von selbst: ein Schacht zieht Strom", "Recording {id} started by itself: a slot is drawing current")
             } else {
-                format!("Aufzeichnung {id} gestartet")
+                tf!("Aufzeichnung {id} gestartet", "Recording {id} started")
             });
             drop(st);
             *writer = Some(w);
         }
         Err(e) => {
             let mut st = state.lock().unwrap();
-            st.log(format!("Aufzeichnung ließ sich nicht anlegen: {e}"));
+            st.log(tf!("Aufzeichnung ließ sich nicht anlegen: {e}", "Could not create the recording: {e}"));
         }
     }
 }
@@ -1409,9 +1407,9 @@ fn stop_run(state: &Arc<Mutex<AppState>>, writer: &mut Option<RunWriter>, automa
         // gegen kurze Messungen mit Absicht.
         let min_mah = if automatic { st.min_run_mah } else { 0.0 };
         let grund = if automatic {
-            "Aufzeichnung lief automatisch aus"
+            crate::lang::LIEF_AUS.text()
         } else {
-            "Aufzeichnung von Hand beendet"
+            crate::lang::VON_HAND.text()
         };
         for s in st.slots.iter_mut() {
             if s.phase == Phase::Running {
@@ -1426,9 +1424,9 @@ fn stop_run(state: &Arc<Mutex<AppState>>, writer: &mut Option<RunWriter>, automa
     let mut st = state.lock().unwrap();
     if let Some(run) = st.run.take() {
         st.log(if automatic {
-            format!("Aufzeichnung {} endete von selbst: nirgends floss noch Strom", run.id)
+            tf!("Aufzeichnung {} endete von selbst: nirgends floss noch Strom", "Recording {} ended by itself: no current was flowing anywhere", run.id)
         } else {
-            format!("Aufzeichnung {} beendet", run.id)
+            tf!("Aufzeichnung {} beendet", "Recording {} stopped", run.id)
         });
     }
 }
@@ -1487,7 +1485,7 @@ fn handle_command(
             // Das Protokoll laeuft als Einblendung ueber den Schirm
             // und landet in Bildschirmfotos. Der volle Pfad traegt
             // den Benutzernamen -- genau dafuer gibt es pfad_kurz.
-            st.log(format!("Speicherort: {}", crate::export::pfad_kurz(&dir)));
+            st.log(tf!("Speicherort: {}", "Storage location: {}", crate::export::pfad_kurz(&dir)));
             st.runs_dir = dir;
         }
         Command::SetLabel { slot, label } => {
@@ -1531,17 +1529,17 @@ fn handle_command(
             *charger = None;
             let mut st = state.lock().unwrap();
             st.connected = false;
-            st.log("Verbindung wird neu aufgebaut");
+            st.log(tr("Verbindung wird neu aufgebaut", "Reconnecting"));
         }
         Command::Rename(name) => {
             if let Some(c) = charger.as_mut() {
                 let r = c.rename(&name);
                 let mut st = state.lock().unwrap();
                 match r {
-                    Ok(()) => st.log(format!(
-                        "Gerät in \"{name}\" umbenannt — es startet jetzt neu"
+                    Ok(()) => st.log(tf!(
+                        "Gerät in \"{name}\" umbenannt — es startet jetzt neu", "Device renamed to \"{name}\" — it is restarting now"
                     )),
-                    Err(e) => st.log(format!("Umbenennen schlug fehl: {e}")),
+                    Err(e) => st.log(tf!("Umbenennen schlug fehl: {e}", "Renaming failed: {e}")),
                 }
                 st.connected = false;
                 drop(st);

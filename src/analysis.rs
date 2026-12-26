@@ -20,6 +20,7 @@
 //!
 //! Alle Spannungen sind Spannungen **unter Last**, so wie das Geraet misst.
 
+use crate::lang::{ENDE_DARUNTER, INTERPOLIERT};
 use serde::{Deserialize, Serialize};
 
 /// Ein Messpunkt einer Entladung.
@@ -193,8 +194,7 @@ pub fn evaluate(samples: &[Sample], cutoff_v: f64) -> Option<CutoffResult> {
                 mwh,
                 runtime_s: crossing.t_s - t_start,
                 extrapolated: false,
-                note: "Gemessen. Schwellendurchgang zwischen zwei Messpunkten interpoliert."
-                    .into(),
+                note: INTERPOLIERT.text().into(),
             });
         }
 
@@ -213,7 +213,7 @@ pub fn evaluate(samples: &[Sample], cutoff_v: f64) -> Option<CutoffResult> {
             mwh,
             runtime_s: last.t_s - t_start,
             extrapolated: false,
-            note: "Gemessen. Lauf endete auf oder unter dieser Schwelle.".into(),
+            note: ENDE_DARUNTER.text().into(),
         });
     }
 
@@ -246,15 +246,24 @@ pub fn evaluate(samples: &[Sample], cutoff_v: f64) -> Option<CutoffResult> {
         mwh: mwh + extra_mwh,
         runtime_s: (last.t_s - t_start) + extra_s,
         extrapolated: true,
-        note: format!(
-            "Geschätzt. Der Lauf endete bei {:.3} V, also oberhalb dieser Schwelle — \
-             es gibt dafür keine Messdaten. Hochgerechnet aus der Steigung des \
-             Kurvenendes ({:.1} mV je 100 mAh). Echte Zellen brechen am Ende stärker \
-             ein, der wahre Wert dürfte also eher etwas darunter liegen.",
-            last.u_v,
-            slope.abs() * 1000.0 * 100.0
-        ),
+        note: geschaetzt_text(last.u_v, slope.abs() * 1000.0 * 100.0),
     })
+}
+
+/// Die Begruendung zu einem hochgerechneten Wert.
+pub fn geschaetzt_text(ende_v: f64, mv_je_100_mah: f64) -> String {
+    tf!(
+        "Geschätzt. Der Lauf endete bei {:.3} V, also oberhalb dieser Schwelle — \
+         es gibt dafür keine Messdaten. Hochgerechnet aus der Steigung des \
+         Kurvenendes ({:.1} mV je 100 mAh). Echte Zellen brechen am Ende stärker \
+         ein, der wahre Wert dürfte also eher etwas darunter liegen.",
+        "Estimated. The run ended at {:.3} V, above this threshold — there are no \
+         samples for it. Extrapolated from the slope at the end of the curve \
+         ({:.1} mV per 100 mAh). Real cells drop off more steeply at the end, so \
+         the true value is probably somewhat lower.",
+        ende_v,
+        mv_je_100_mah
+    )
 }
 
 /// Wertet eine Kurve fuer mehrere Endspannungen aus.
@@ -509,7 +518,7 @@ pub fn zusammenfassen(ergebnisse: &[crate::export::SlotResult]) -> Vec<Zusammenf
     let mut gruppen: BTreeMap<(String, bool), Vec<&crate::export::SlotResult>> = BTreeMap::new();
     for r in ergebnisse {
         let k = if r.label.trim().is_empty() {
-            "ohne Kürzel".to_string()
+            crate::lang::tr("ohne Kürzel", "no label").to_string()
         } else {
             r.label.trim().to_string()
         };

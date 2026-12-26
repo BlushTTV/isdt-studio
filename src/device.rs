@@ -11,6 +11,8 @@
 // bleibt, sind die reinen Modellauskuenfte weiter unten -- die braucht
 // die Oberflaeche auch in der Demo.
 #[cfg(not(target_arch = "wasm32"))]
+use crate::lang::tr;
+#[cfg(not(target_arch = "wasm32"))]
 mod usb {
     pub(crate) use std::time::{Duration, Instant};
 
@@ -77,7 +79,7 @@ impl FoundDevice {
 /// Listet angeschlossene ISDT-Geraete auf.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn find_devices() -> Result<Vec<FoundDevice>> {
-    let api = HidApi::new().context("HID-Schnittstelle liess sich nicht oeffnen")?;
+    let api = HidApi::new().context(tr("HID-Schnittstelle liess sich nicht oeffnen", "Could not open the HID interface"))?;
     let mut out: Vec<FoundDevice> = api
         .device_list()
         .filter(|d| d.vendor_id() == ISDT_VID)
@@ -148,7 +150,7 @@ pub struct Charger {
 impl Charger {
     /// Oeffnet das erste gefundene ISDT-Geraet.
     pub fn open_first() -> Result<Self> {
-        let api = HidApi::new().context("HID-Schnittstelle liess sich nicht oeffnen")?;
+        let api = HidApi::new().context(tr("HID-Schnittstelle liess sich nicht oeffnen", "Could not open the HID interface"))?;
         let found = api
             .device_list()
             .find(|d| d.vendor_id() == ISDT_VID && d.product_id() == ISDT_PID)
@@ -160,12 +162,11 @@ impl Charger {
         let usb_serial = found.map(|d| d.serial).unwrap_or_default();
         let device = api.open(ISDT_VID, ISDT_PID).map_err(|e| {
             anyhow!(
-                "Ladegeraet nicht erreichbar (VID {:04x}, PID {:04x}): {e}.\n\
+                tf!("Ladegeraet nicht erreichbar (VID {:04x}, PID {:04x}): {e}.\n\
                  Steckt es per datenfaehigem USB-Kabel am Rechner, und greift \
-                 kein anderes Programm darauf zu?",
+                 kein anderes Programm darauf zu?", "Charger not reachable (VID {:04x}, PID {:04x}): {e}.\nIs it connected with a USB cable that carries data, and is no other program using it?",
                 ISDT_VID,
-                ISDT_PID
-            )
+                ISDT_PID))
         })?;
         Ok(Self {
             device,
@@ -182,7 +183,7 @@ impl Charger {
         for frame in protocol::build_frames(payload) {
             self.device
                 .write(&frame)
-                .context("Senden an das Ladegeraet schlug fehl")?;
+                .context(tr("Senden an das Ladegeraet schlug fehl", "Sending to the charger failed"))?;
         }
 
         let mut asm = PacketAssembler::new();
@@ -192,15 +193,14 @@ impl Charger {
         loop {
             if Instant::now() >= deadline {
                 return Err(anyhow!(
-                    "Das Ladegeraet hat innerhalb von {} ms nicht vollstaendig geantwortet.",
-                    PACKET_TIMEOUT.as_millis()
-                ));
+                    tf!("Das Ladegeraet hat innerhalb von {} ms nicht vollstaendig geantwortet.", "The charger did not answer completely within {} ms.",
+                    PACKET_TIMEOUT.as_millis())));
             }
 
             let n = self
                 .device
                 .read_timeout(&mut buf, READ_TIMEOUT.as_millis() as i32)
-                .context("Lesen vom Ladegeraet schlug fehl")?;
+                .context(tr("Lesen vom Ladegeraet schlug fehl", "Reading from the charger failed"))?;
             if n == 0 {
                 continue; // Zeitueberschreitung eines einzelnen Rahmens
             }
@@ -213,7 +213,7 @@ impl Charger {
                 Ok(None) => continue, // weiterer Rahmen noetig
                 Err(e) => {
                     asm.reset();
-                    return Err(anyhow!("Protokollfehler: {e}"));
+                    return Err(anyhow!(tf!("Protokollfehler: {e}", "Protocol error: {e}")));
                 }
             }
         }
@@ -229,7 +229,7 @@ impl Charger {
     pub fn device_info(&mut self) -> Result<DeviceInfo> {
         let r = self.exchange(&protocol::cmd_version())?;
         parse_device_info(&r)
-            .ok_or_else(|| anyhow!("Versionsantwort unverstaendlich ({} Byte)", r.len()))
+            .ok_or_else(|| anyhow!(tf!("Versionsantwort unverstaendlich ({} Byte)", "Version reply not understood ({} bytes)", r.len())))
     }
 
     /// Liest die Messwerte eines Schachts, zaehlend ab 0.
@@ -316,7 +316,7 @@ impl Charger {
         for frame in protocol::build_frames(&protocol::cmd_rename(name)) {
             self.device
                 .write(&frame)
-                .context("Umbenennen schlug fehl")?;
+                .context(tr("Umbenennen schlug fehl", "Renaming failed"))?;
         }
         Ok(())
     }

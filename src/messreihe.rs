@@ -7,6 +7,8 @@
 //! Ergebnis selbst und kommt ueberall mit, wo das Ergebnis hingeht:
 //! in den Laufordner und in den Export von Hand.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::lang::tr;
 use std::fs;
 use std::path::Path;
 
@@ -151,12 +153,12 @@ pub fn schreiben(dir: &Path, r: &SlotResult, comma: bool) -> Result<Option<Strin
             });
         if let Some(alt) = alt {
             fs::rename(alt.path(), &ziel)
-                .with_context(|| format!("{name} liess sich nicht umbenennen"))?;
+                .with_context(|| tf!("{name} liess sich nicht umbenennen", "Could not rename {name}"))?;
         }
     }
     if !r.reihe.is_empty() {
         schreibe_atomar(&ziel, als_csv(&r.reihe, comma).as_bytes())
-            .with_context(|| format!("{name} liess sich nicht schreiben"))?;
+            .with_context(|| tf!("{name} liess sich nicht schreiben", "Could not write {name}"))?;
     }
     Ok(ziel.exists().then_some(name))
 }
@@ -205,13 +207,13 @@ struct Durchgang {
 fn durchgaenge_lesen(pfad: &Path) -> Result<Vec<Durchgang>> {
     use crate::export::{csv_zerlegen, ohne_bom, zahl};
 
-    let text = fs::read_to_string(pfad).context("messwerte.csv liess sich nicht lesen")?;
+    let text = fs::read_to_string(pfad).context(tr("messwerte.csv liess sich nicht lesen", "Could not read messwerte.csv"))?;
     let mut zeilen = ohne_bom(&text).lines();
     let kopf = csv_zerlegen(zeilen.next().unwrap_or_default());
     let idx = |n: &str| {
         kopf.iter()
             .position(|c| c == n)
-            .with_context(|| format!("In messwerte.csv fehlt die Spalte {n}"))
+            .with_context(|| tf!("In messwerte.csv fehlt die Spalte {n}", "Column {n} is missing in messwerte.csv"))
     };
     let (i_zeit, i_t, i_slot, i_label) =
         (idx("zeit_iso")?, idx("t_s")?, idx("schacht")?, idx("kuerzel")?);
@@ -346,7 +348,7 @@ pub fn nachtragen(base: &Path, run_id: &str, comma: bool) -> Result<usize> {
 
 #[cfg(target_arch = "wasm32")]
 pub fn nachtragen(_base: &Path, _run_id: &str, _comma: bool) -> Result<usize> {
-    anyhow::bail!("Die Demo im Browser kann keine Dateien schreiben.")
+    anyhow::bail!(tf!("Die Demo im Browser kann keine Dateien schreiben.", "The browser demo cannot write files."))
 }
 
 #[cfg(test)]
